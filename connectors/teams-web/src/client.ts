@@ -252,7 +252,17 @@ export interface PwContext {
   on(event: 'response', listener: (response: PwResponse) => void): void;
   off(event: 'response', listener: (response: PwResponse) => void): void;
   newPage(): Promise<PwPage>;
+  newCDPSession?(
+    page: PwPage,
+  ): Promise<{ send(method: string, params?: unknown): Promise<unknown> }>;
 }
+
+/** Teams' own site data (never cookies): cleared before every run, see resetSiteData. */
+export const TEAMS_SITE_ORIGINS = [
+  'https://teams.cloud.microsoft',
+  'https://teams.microsoft.com',
+  'https://assignments.edu.cloud.microsoft',
+] as const;
 
 /** Install the read-only route on a freshly launched context (before the first navigation). */
 export async function installReadOnlyRoute(
@@ -286,6 +296,8 @@ export interface PlaywrightClientOptions {
   bootTimeoutMs: number;
   clock: Clock;
   logger?: Logger;
+  /** Clear Teams' site data before each boot (default true; see resetSiteData). */
+  resetSiteData?: boolean;
 }
 
 /** The official Teams web client driven read-only in the UniContext browser profile. */
@@ -343,7 +355,35 @@ export class PlaywrightTeamsClient implements TeamsWebClient {
     return r?.ready === true;
   }
 
+  /**
+   * Clear the Teams web client's stored state (local storage, IndexedDB, service workers, caches;
+   * cookies stay) so the run boots like a first visit. Found 2026-12-01 (#6): in a headless profile
+   * only the first boot after a sign-in gets the Assignments app's token; every later boot asks for
+   * 「追加のアクセス許可」 and an interactive sign-in, even with no request blocked. A fresh boot also
+   * rebuilds the cached team list instead of reading a frozen one.
+   */
+  private async resetSiteData(): Promise<void> {
+    const cdp = await this.context.newCDPSession?.(this.page).catch(() => undefined);
+    if (!cdp) return;
+    for (const origin of TEAMS_SITE_ORIGINS)
+      await cdp
+        .send('Storage.clearDataForOrigin', {
+          origin,
+          storageTypes: 'local_storage,indexeddb,service_workers,cache_storage,websql,file_systems',
+        })
+        .catch((e: unknown) =>
+          this.logger.warn('teams-web: could not clear site data', {
+            origin,
+            error: errorMessage(e),
+          }),
+        );
+  }
+
   async open(): Promise<{ version: string }> {
+    if (this.options.resetSiteData !== false) {
+      await this.resetSiteData();
+      await this.page.goto('about:blank').catch(() => undefined);
+    }
     const onClient = hostOf(this.page.url()) === new URL(this.origin).host;
     if (!onClient || !(await this.ready()))
       await this.page.goto(`${this.origin}/_#/`, {
