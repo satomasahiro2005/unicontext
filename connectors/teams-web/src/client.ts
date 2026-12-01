@@ -4,6 +4,7 @@ import {
   AuthRequiredError,
   type Clock,
   ConnectorError,
+  errorMessage,
   type Logger,
   RateLimitedError,
   silentLogger,
@@ -19,8 +20,10 @@ import {
   READ_CONVERSATIONS,
   READ_REPLY_CHAINS,
   SCROLL_TO_END,
+  SWAY_READ,
 } from './page-scripts.js';
 import { LINK_GET_JSON } from './link-resolver.js';
+import type { SwayStoryRead } from '@unicontext/connector-sdk';
 import { ASSIGNMENTS_APP_ID } from './parse.js';
 
 // ---------------------------------------------------------------------------------------------
@@ -38,6 +41,20 @@ export interface ClientConversations {
   tenantId: string | undefined;
   spaces: ConversationRow[];
   topics: ConversationRow[];
+  /** What each cached database held (diagnosis of a partial team list; no ids or names). */
+  databases?: ConversationDbInfo[];
+  /** The team list stopped changing before it was read (false: read at the time limit). */
+  settled?: boolean;
+}
+
+export interface ConversationDbInfo {
+  live: boolean;
+  sameAccount: boolean;
+  locale: string | null;
+  spaces: number;
+  topics: number;
+  newest: number | null;
+  error?: string;
 }
 
 export interface ReplyChainRow {
@@ -92,6 +109,8 @@ export interface TeamsWebClient {
     url: string,
     options?: { redeemSharingLink?: boolean },
   ): Promise<JsonGetResult>;
+  /** Open a Sway page with the signed-in session and read its content (open_link #8). */
+  readSway?(url: string): Promise<SwayStoryRead>;
 }
 
 export interface JsonGetResult {
@@ -143,6 +162,7 @@ export const READ_ONLY_POSTS: readonly RegExp[] = [
 
 const AUTH_HOSTS =
   /(^|\.)(login\.microsoftonline\.com|login\.live\.com|login\.windows\.net|msauth\.net|msftauth\.net)$/i;
+const SWAY_HOST = /^(sway\.cloud\.microsoft|(www\.)?sway\.office\.com|(www\.)?sway\.com)$/i;
 /** Microsoft service hosts: here only the read-only POSTs above may leave the browser. */
 const SERVICE_HOSTS =
   /(^|\.)(cloud\.microsoft|microsoft\.com|microsoftonline\.com|sharepoint\.com|skype\.com|office\.com|office\.net|office365\.com|outlook\.com|onenote\.com|live\.com|trouter\.io)$/i;
@@ -169,6 +189,9 @@ export function routeDecision(method: string, url: string): 'continue' | 'abort'
     return 'continue';
   if (!SERVICE_HOSTS.test(u.hostname)) return 'continue';
   if (m === 'POST' && READ_ONLY_POSTS.some((re) => re.test(u.pathname))) return 'continue';
+  // A Sway's content read (open_link #8); its view counter and analytics stay blocked.
+  if (m === 'POST' && SWAY_HOST.test(u.hostname) && /^\/s\/[A-Za-z0-9]+\/get$/.test(u.pathname))
+    return 'continue';
   return 'abort';
 }
 
@@ -197,6 +220,7 @@ interface PwLocator {
   first(): PwLocator;
   nth(i: number): PwLocator;
   click(options?: { timeout?: number }): Promise<void>;
+  dispatchEvent(type: string): Promise<void>;
 }
 interface PwFrame {
   url(): string;
@@ -213,6 +237,7 @@ interface PwPage {
   evaluate(expression: string): Promise<unknown>;
   waitForTimeout(ms: number): Promise<void>;
   locator(selector: string): PwLocator;
+  keyboard: { press(key: string): Promise<void> };
   frames(): PwFrame[];
   mouse: {
     move(x: number, y: number): Promise<void>;
@@ -272,6 +297,8 @@ export class PlaywrightTeamsClient implements TeamsWebClient {
   private readonly work: { filter: string; nextLink: boolean; items: Record<string, unknown>[] }[] =
     [];
   private sharepoint: PwPage | undefined;
+  /** `<userId>:<tenantId>` of the live conversation cache (reply chains are read from its databases). */
+  private owner: string | undefined;
   private readonly onResponse = (r: PwResponse): void => {
     const url = r.url();
     const posts = POSTS.exec(url);
@@ -348,16 +375,45 @@ export class PlaywrightTeamsClient implements TeamsWebClient {
         throw new ConnectorError('The Teams web client did not finish loading in time');
       await this.sleep(1000);
     }
-    // Let the client apply its incremental team/channel update before reading the cache.
-    await this.sleep(4000);
     return { version: 'v2' };
   }
 
+  /**
+   * The cached team list once the client has applied its incremental update: read until two reads
+   * in a row agree (team and channel count, latest activity), at least 4 s after boot and at most
+   * 30 s. `settled: false` when it was still changing at the limit.
+   */
   async conversations(): Promise<ClientConversations> {
-    const r = (await this.page.evaluate(call(READ_CONVERSATIONS))) as
-      ClientConversations | undefined;
-    if (!r) throw new ConnectorError('The Teams client cache (conversations) is not available');
-    return r;
+    const read = async (): Promise<ClientConversations> => {
+      const r = (await this.page.evaluate(call(READ_CONVERSATIONS))) as
+        ClientConversations | undefined;
+      if (!r) throw new ConnectorError('The Teams client cache (conversations) is not available');
+      return r;
+    };
+    const signature = (r: ClientConversations): string => {
+      let newest = 0;
+      for (const x of [...r.spaces, ...r.topics]) {
+        const t = Number(x.lastMessageTimeUtc) || Date.parse(String(x.lastMessageTimeUtc)) || 0;
+        if (t > newest) newest = t;
+      }
+      return `${r.spaces.length}/${r.topics.length}/${newest}`;
+    };
+    await this.sleep(4000);
+    const deadline = this.options.clock.now().getTime() + 26_000;
+    let last = await read();
+    let settled = false;
+    while (this.options.clock.now().getTime() < deadline) {
+      await this.sleep(2000);
+      const next = await read();
+      const same = signature(next) === signature(last);
+      last = next;
+      if (same) {
+        settled = true;
+        break;
+      }
+    }
+    this.owner = last.userId && last.tenantId ? `${last.userId}:${last.tenantId}` : undefined;
+    return { ...last, settled };
   }
 
   async openChannel(
@@ -386,7 +442,9 @@ export class PlaywrightTeamsClient implements TeamsWebClient {
   }
 
   async replyChains(conversationId: string): Promise<ReplyChainRow[]> {
-    const r = await this.page.evaluate(call(READ_REPLY_CHAINS, conversationId));
+    const r = await this.page.evaluate(
+      call(READ_REPLY_CHAINS, { conversationId, ...(this.owner ? { owner: this.owner } : {}) }),
+    );
     return Array.isArray(r) ? (r as ReplyChainRow[]) : [];
   }
 
@@ -403,7 +461,8 @@ export class PlaywrightTeamsClient implements TeamsWebClient {
       this.logger.info('Assignments app button not found');
       return { items: [], complete: false };
     }
-    await button.click({ timeout: 15_000 });
+    await this.dismissDialogs(this.page);
+    await this.clickThrough(this.page, button, 15_000);
     let frame: PwFrame | undefined;
     for (let i = 0; i < 40 && !(frame && this.work.length > 0); i++) {
       frame ??= this.assignmentsFrame();
@@ -416,7 +475,8 @@ export class PlaywrightTeamsClient implements TeamsWebClient {
     const tabCount = await tabs.count();
     for (let t = 0; t < Math.min(tabCount, 3); t++) {
       if (t > 0) {
-        await tabs.nth(t).click({ timeout: 10_000 });
+        await this.dismissDialogs(frame);
+        await this.clickThrough(frame, tabs.nth(t), 10_000);
         await this.sleep(3000);
       }
       // Page through the list: scroll until no new responses arrive.
@@ -435,6 +495,56 @@ export class PlaywrightTeamsClient implements TeamsWebClient {
     const complete =
       tabCount >= 3 && lastByFilter.size >= 3 && [...lastByFilter.values()].every((x) => !x);
     return { items: [...byId.values()], complete };
+  }
+
+  /**
+   * Close a dialog the Teams / Assignments UI put over the page (a what's-new or announcement
+   * surface whose backdrop swallowed every click from 2026-11-07, so no assignment was read for
+   * weeks). Escape first, then the dialog's own close button; the read-only route policy stops any
+   * write a dialog button could start. The dialog's title is logged for diagnosis.
+   */
+  private async dismissDialogs(target: PwPage | PwFrame): Promise<void> {
+    const dialogs = target.locator('[role="dialog"], [role="alertdialog"], .fui-DialogSurface');
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if ((await dialogs.count().catch(() => 0)) === 0) return;
+      const title = await target
+        .evaluate(
+          `(() => { const d = document.querySelector('[role="dialog"], [role="alertdialog"], .fui-DialogSurface'); return d ? (d.getAttribute('aria-label') || (d.textContent || '').trim()).slice(0, 80) : ''; })()`,
+        )
+        .catch(() => '');
+      this.logger.info('teams-web: closing a dialog over the page', { dialog: String(title) });
+      if (attempt === 0) await this.page.keyboard.press('Escape').catch(() => undefined);
+      else {
+        const close = target
+          .locator(
+            '[role="dialog"] button[aria-label*="閉じる"], [role="dialog"] button[aria-label*="Close" i], [role="dialog"] button[aria-label*="Dismiss" i], .fui-DialogSurface button[aria-label*="閉じる"], .fui-DialogSurface button[aria-label*="Close" i]',
+          )
+          .first();
+        if ((await close.count().catch(() => 0)) > 0)
+          await close.click({ timeout: 3000 }).catch(() => undefined);
+        else await this.page.keyboard.press('Escape').catch(() => undefined);
+      }
+      await this.sleep(800);
+    }
+  }
+
+  /**
+   * Click, and when something still covers the element (a backdrop that did not close), send the
+   * click to the element itself: tab and app-bar buttons only switch views.
+   */
+  private async clickThrough(
+    target: PwPage | PwFrame,
+    locator: PwLocator,
+    timeout: number,
+  ): Promise<void> {
+    try {
+      await locator.click({ timeout: Math.min(timeout, 5000) });
+    } catch (e) {
+      if (!/intercepts pointer events|Timeout/i.test(errorMessage(e))) throw e;
+      await this.dismissDialogs(target);
+      this.logger.info('teams-web: element covered; sending the click to it directly');
+      await locator.dispatchEvent('click');
+    }
   }
 
   private async sharepointPage(siteUrl: string): Promise<PwPage> {
@@ -569,6 +679,36 @@ export class PlaywrightTeamsClient implements TeamsWebClient {
     return (await page.evaluate(
       call(LINK_GET_JSON, { url, redeem: options.redeemSharingLink === true }),
     )) as JsonGetResult;
+  }
+
+  async readSway(url: string): Promise<SwayStoryRead> {
+    const page = await this.context.newPage();
+    try {
+      await page.route('**/*', (route) =>
+        ['image', 'font', 'media'].includes(route.request().resourceType())
+          ? route.abort()
+          : route.fallback(),
+      );
+      await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+      const deadline = this.options.clock.now().getTime() + 45_000;
+      while (!SWAY_HOST.test(hostOf(page.url()))) {
+        if (
+          AUTH_HOSTS.test(hostOf(page.url())) &&
+          (await hasVisibleCredentialField(page as unknown as PageLike))
+        )
+          return {
+            status: 'authRequired',
+            reason: 'Microsoft のサインインが必要です / Microsoft sign-in required',
+          };
+        if (this.options.clock.now().getTime() > deadline)
+          return { status: 'authRequired', reason: 'Sway の サインインが終わりませんでした' };
+        await this.sleep(1000);
+      }
+      await page.waitForLoadState('domcontentloaded', { timeout: 60_000 }).catch(() => undefined);
+      return (await page.evaluate(call(SWAY_READ))) as SwayStoryRead;
+    } finally {
+      await page.close().catch(() => undefined);
+    }
   }
 
   async close(): Promise<void> {

@@ -371,6 +371,25 @@ describe('SyncEngine', () => {
     ).toEqual([['unexpected', 'unknown']]);
   });
 
+  it('a run with a failed part is degraded and says which part (#6)', async () => {
+    const sync = fake.adapter.sync.bind(fake.adapter);
+    fake.adapter.sync = async (input) => ({
+      ...(await sync(input)),
+      failedParts: [{ part: 'assignments', message: 'dialog covered the app\nmore lines' }],
+    });
+    const r = await engine.sync('lms');
+    expect(r.ok).toBe(true);
+    expect(r.health).toBe('degraded');
+    expect(engine.health('lms')).toMatchObject({
+      state: 'degraded',
+      consecutiveFailures: 0,
+      message: '一部を取得できていません / partly failed: assignments: dialog covered the app',
+    });
+    fake.adapter.sync = sync;
+    await engine.sync('lms');
+    expect(engine.health('lms')?.state).toBe('healthy');
+  });
+
   it('accepts pushed raw items (watchers/importers) via ingest()', async () => {
     await engine.sync('lms');
     const { normalized } = await engine.ingest('lms', {

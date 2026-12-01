@@ -93,7 +93,11 @@ export class FakeTeamsClient implements TeamsWebClient {
     );
   }
 
+  /** The Assignments app cannot be read (e.g. a dialog covers it). */
+  failAssignments: Error | undefined;
+
   assignments(): Promise<{ items: Record<string, unknown>[]; complete: boolean }> {
+    if (this.failAssignments) return Promise.reject(this.failAssignments);
     return Promise.resolve({
       items: JSON.parse(JSON.stringify(this.work)) as Record<string, unknown>[],
       complete: this.workComplete,

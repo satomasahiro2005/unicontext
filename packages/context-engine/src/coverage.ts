@@ -36,7 +36,8 @@ const DEFAULT_STALE_AFTER_MS = 24 * 60 * 60 * 1000;
  * success is older than max(3 × the schedule interval, 6 h) (the source has missed its runs);
  * how old the data is for a given use is `freshness` (freshness.ts), a separate question.
  */
-export type CoverageHealth = 'ok' | 'auth_required' | 'stale' | 'failing' | 'never_synced';
+export type CoverageHealth =
+  'ok' | 'partial' | 'auth_required' | 'stale' | 'failing' | 'never_synced';
 
 export interface CoverageSource {
   sourceId: string;
@@ -96,6 +97,8 @@ export interface CoverageSourceInput {
   authority: string | undefined;
   referenceOnly: boolean;
   state: string | undefined;
+  /** The health message (a degraded source says which part failed). */
+  message?: string | undefined;
   lastSuccessAt: string | undefined;
   staleAfterMs: number | undefined;
   /** The source's schedule interval (undefined: push/event/manual, or unknown). */
@@ -118,18 +121,37 @@ export interface CoverageUndated {
 }
 
 const HEALTH_TEXT: Record<Exclude<CoverageHealth, 'ok'>, string> = {
+  partial: '同期は動いていますが、一部を取得できていません',
   auth_required: '要ログイン（取得できていません）',
   stale: 'しばらく取得できていません',
   failing: '取得に失敗しています',
   never_synced: 'まだ一度も取得できていません',
 };
 
+/** 「（失敗: assignments）」 from a degraded source's health message (sync-engine's failedParts). */
+function failedPartsText(
+  inputs: readonly CoverageSourceInput[],
+  s: { sourceId: string; health: CoverageHealth },
+): string {
+  if (s.health !== 'partial') return '';
+  const message = inputs.find((x) => x.sourceId === s.sourceId)?.message ?? '';
+  const m = /partly failed: (.*)$/s.exec(message);
+  if (!m?.[1]) return '';
+  const parts = m[1]
+    .split('; ')
+    .map((p) => p.split(':')[0]?.trim())
+    .filter(Boolean);
+  return parts.length ? `（失敗: ${[...new Set(parts)].join('・')}）` : '';
+}
+
 export function coverageHealth(s: CoverageSourceInput, now: Date): CoverageHealth {
   if (s.state === 'auth_required') return 'auth_required';
   if (s.state === 'failed' || s.state === 'offline' || s.state === 'rate_limited') return 'failing';
   if (!s.lastSuccessAt) return 'never_synced';
   const age = now.getTime() - new Date(s.lastSuccessAt).getTime();
-  return age > (s.staleAfterMs ?? DEFAULT_STALE_AFTER_MS) ? 'stale' : 'ok';
+  if (age > (s.staleAfterMs ?? DEFAULT_STALE_AFTER_MS)) return 'stale';
+  // A run that finished with a part failing (or schema drift): the data may be incomplete.
+  return s.state === 'degraded' ? 'partial' : 'ok';
 }
 
 /** Health, age and freshness of a source (the `covers` text is the coverage's own). */
@@ -194,7 +216,7 @@ export function buildDeadlineCoverage(input: {
       label: s.label,
       health: s.health,
       ...(s.lastSuccessAt ? { lastSuccessAt: s.lastSuccessAt } : {}),
-      detail: `${s.label}: ${HEALTH_TEXT[s.health]}（${since}）。そこにある課題・締切は反映されていない可能性があります。${s.label}を直接確認してください。`,
+      detail: `${s.label}: ${HEALTH_TEXT[s.health]}${failedPartsText(input.sources, s)}（${since}）。そこにある課題・締切は反映されていない可能性があります。${s.label}を直接確認してください。`,
     });
   }
 
@@ -348,7 +370,7 @@ export function buildCapabilityCoverage(
       label: s.label,
       health: s.health,
       ...(s.lastSuccessAt ? { lastSuccessAt: s.lastSuccessAt } : {}),
-      detail: `${s.label}: ${HEALTH_TEXT[s.health]}（${since}）。そこの${what}は反映されていない可能性があります。${s.label}を直接確認してください。`,
+      detail: `${s.label}: ${HEALTH_TEXT[s.health]}${failedPartsText(input.sources, s)}（${since}）。そこの${what}は反映されていない可能性があります。${s.label}を直接確認してください。`,
     });
   }
   if (sources.length === 0) {

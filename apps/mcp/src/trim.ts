@@ -28,8 +28,17 @@ export function trimCourseForAi(c: CourseContext): {
       discussionTotal: c.discussion.length,
       files: newest(c.files, (f) => f.modifiedAt, L.files),
     },
-    hint: cut
-      ? '資料・ファイル・投稿は新しいものだけを載せています（materialsTotal / filesTotal / discussionTotal が全件数）。ほかは list_course_files・get_teams_activity・search で調べてください。'
-      : undefined,
+    hint:
+      [
+        cut
+          ? '資料・ファイル・投稿は新しいものだけを載せています（materialsTotal / filesTotal / discussionTotal が全件数）。ほかは list_course_files・get_teams_activity・search で調べてください。'
+          : undefined,
+        // #6: say when Teams is not read for this course (no team this year, or work not read).
+        c.teams && (c.teams.status === 'past_years_only' || c.teams.assignments === 'not_read')
+          ? `Teams: ${c.teams.note}`
+          : undefined,
+      ]
+        .filter(Boolean)
+        .join(' ') || undefined,
   };
 }

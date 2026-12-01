@@ -20,9 +20,10 @@ import {
   type RenderMode,
   type RenderOptions,
 } from './render/types.js';
-import { openLink, type OpenLinkReport } from './open-link.js';
+import { openLink, openSway, type OpenLinkReport } from './open-link.js';
 import type { UniContext } from './runtime.js';
 import { fetchPublicUrl, isHttpUrl } from './url-fetch.js';
+import { isSwayUrl, swayMarkdown } from './sway.js';
 
 export type { DocumentImage } from './render/image.js';
 export type { DocumentPage, RenderedDocument, RenderMode } from './render/types.js';
@@ -272,7 +273,7 @@ function urlHandle(uc: UniContext, url: string, options: ResolveDocumentOptions)
     citations: [],
     storedPages: () => [],
     fetch: async (): Promise<DocumentFetch> => {
-      if (opensWithSession(uc, url)) {
+      if (!isSwayUrl(url) && opensWithSession(uc, url)) {
         const report = options.openLink
           ? await options.openLink(url, { extract: false })
           : options.filesDir
@@ -321,6 +322,26 @@ function urlHandle(uc: UniContext, url: string, options: ResolveDocumentOptions)
         return {
           ok: false,
           unsupported: { reason: report.reason ?? `リンクを開けませんでした（${report.status}）` },
+        };
+      }
+      if (isSwayUrl(url)) {
+        const report = await openSway(uc, url, options.signal ? { signal: options.signal } : {});
+        if (report.status !== 'page' || !report.page)
+          return {
+            ok: false,
+            unsupported: { reason: report.reason ?? `Sway を開けませんでした（${report.status}）` },
+          };
+        const text = swayMarkdown(report.page);
+        handle.id = report.page.documentId;
+        handle.title = report.page.title;
+        handle.mimeType = 'text/markdown';
+        handle.sizeBytes = Buffer.byteLength(text, 'utf8');
+        handle.citations = uc.context.citationsFor([report.page.documentId]);
+        return {
+          ok: true,
+          bytes: new TextEncoder().encode(text),
+          fileName: `${report.page.title.replace(/[\\/:*?"<>|]/g, '_').slice(0, 150)}.md`,
+          mimeType: 'text/markdown',
         };
       }
       try {

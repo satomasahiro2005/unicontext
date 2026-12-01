@@ -207,6 +207,7 @@ export function createUniContext(options: UniContextOptions = {}): UniContext {
           authority: meta?.defaultAuthority,
           referenceOnly: meta?.referenceOnly === true,
           state: h?.state,
+          message: h?.message,
           lastSuccessAt: h?.lastSuccessAt,
           staleAfterMs: interval ? Math.max(3 * interval, 6 * 60 * 60 * 1000) : undefined,
           intervalMs: interval,

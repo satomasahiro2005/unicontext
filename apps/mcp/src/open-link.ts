@@ -16,9 +16,9 @@ import { z } from 'zod';
  */
 
 export const OPEN_LINK_INSTRUCTION_JA =
-  'メール・お知らせ・Teamsの投稿などにSharePoint / OneDriveのリンク（〜.sharepoint.com、〜-my.sharepoint.com、Teamsのファイルのリンク）があり、その中身が答えや作業に要るときは、本人に開いてもらったり中身の貼り付けを頼んだりせず、open_linkにそのURLを渡して読んでください。ファイルなら抽出した本文とdocument id（download_course_fileでも開ける）、フォルダーなら中のファイル（各idはdownload_course_fileで開ける）とサブフォルダー（urlをopen_linkに渡す）が返ります。開けなかったときはreasonをそのまま伝え、中身を推測しないでください。';
+  'メール・お知らせ・課題・Teamsの投稿などにSharePoint / OneDriveのリンク（〜.sharepoint.com、〜-my.sharepoint.com、Teamsのファイルのリンク）やMicrosoft Swayのリンク（sway.office.com・sway.cloud.microsoft）があり、その中身が答えや作業に要るときは、本人に開いてもらったり中身の貼り付けを頼んだりせず、open_linkにそのURLを渡して読んでください。ファイルなら抽出した本文とdocument id（download_course_fileでも開ける）、フォルダーなら中のファイル（各idはdownload_course_fileで開ける）とサブフォルダー（urlをopen_linkに渡す）、Swayなら見出しごとの本文・リンク・画像（status page。中のSharePointのスライドなどのリンクもopen_linkで開く）が返ります。開けなかったときはreasonをそのまま伝え、中身を推測しないでください。';
 export const OPEN_LINK_INSTRUCTION_EN =
-  'When an email, notice or post contains a SharePoint / OneDrive link (*.sharepoint.com, *-my.sharepoint.com, a Teams file link) whose content matters, call open_link with the URL instead of asking the student to open it or paste it: a file returns its extracted text and a document id (download_course_file accepts it); a folder returns its files (ids for download_course_file) and subfolders (pass their url to open_link). When it cannot be opened, relay the reason and never guess the content.';
+  'When an email, notice, assignment or post contains a SharePoint / OneDrive link (*.sharepoint.com, *-my.sharepoint.com, a Teams file link) or a Microsoft Sway link (sway.office.com, sway.cloud.microsoft) whose content matters, call open_link with the URL instead of asking the student to open it or paste it: a file returns its extracted text and a document id (download_course_file accepts it); a folder returns its files (ids for download_course_file) and subfolders (pass their url to open_link); a Sway returns its cards in order (headings, text, links, images; open its SharePoint links with open_link too). When it cannot be opened, relay the reason and never guess the content.';
 
 export interface OpenLinkDeps {
   /**
@@ -56,11 +56,11 @@ export function registerOpenLinkTool(tool: ToolRegistrar, ctx: RegisterContext):
   tool(
     'open_link',
     {
-      title: 'SharePoint / OneDriveのリンクを開く',
+      title: 'SharePoint / OneDrive / Swayのリンクを開く',
       description:
-        'メールや投稿にあるSharePoint / OneDrive for Businessのリンク（共有リンク :b:/s/…・:f:/…、ファイルやフォルダーのURL、〜-my.sharepoint.comの個人のOneDrive、Teamsのファイルリンク）を、UniContextのサインイン済みのMicrosoftセッションで開く（読み取りのみ）。ファイルは本人のPCにダウンロードしてdocument id・保存先・抽出した本文（PDF/Word/PowerPoint/テキスト）を返し、フォルダーは中のファイル（document idつき、download_course_fileで開ける）とサブフォルダー（urlをopen_linkに渡す）を返す。授業のチームのサイトなら科目（course）も付く。開けないリンクはstatusとreasonを返す。本人にリンクを開くよう頼む代わりに使う。 / Open a SharePoint / OneDrive for Business link (sharing link, file or folder URL, personal OneDrive, Teams file link) with UniContext’s signed-in Microsoft session, read-only. A file is downloaded and returned with its document id, local path and extracted text; a folder returns its files (document ids for download_course_file) and subfolders. Links that cannot be opened return status and reason. Use it instead of asking the student to open the link.',
+        'メールや投稿にあるSharePoint / OneDrive for Businessのリンク（共有リンク :b:/s/…・:f:/…、ファイルやフォルダーのURL、〜-my.sharepoint.comの個人のOneDrive、Teamsのファイルリンク）を、UniContextのサインイン済みのMicrosoftセッションで開く（読み取りのみ）。ファイルは本人のPCにダウンロードしてdocument id・保存先・抽出した本文（PDF/Word/PowerPoint/テキスト）を返し、フォルダーは中のファイル（document idつき、download_course_fileで開ける）とサブフォルダー（urlをopen_linkに渡す）を返す。授業のチームのサイトなら科目（course）も付く。Microsoft Swayのページ（sway.office.com・sway.cloud.microsoft）は見出しごとの本文・リンク・画像を順に返し（status page、document idつきで保存され検索できる）、組織内限定のSwayはサインイン済みのセッションで開く。開けないリンクはstatus（authRequired・forbidden・notFound・unsupported・failed）とreasonを返す。本人にリンクを開くよう頼む代わりに使う。 / Open a SharePoint / OneDrive for Business link (sharing link, file or folder URL, personal OneDrive, Teams file link) or a Microsoft Sway page with UniContext’s signed-in Microsoft session, read-only. A Sway returns its cards in order (status page) and is stored for search. A file is downloaded and returned with its document id, local path and extracted text; a folder returns its files (document ids for download_course_file) and subfolders. Links that cannot be opened return status and reason. Use it instead of asking the student to open the link.',
       remoteDescription:
-        'メールや投稿にあるSharePoint / OneDrive for Businessのリンク（共有リンク、ファイルやフォルダーのURL、〜-my.sharepoint.comの個人のOneDrive、Teamsのファイルリンク）を、UniContextのサインイン済みのMicrosoftセッションで開く（読み取りのみ）。ファイルはdocument idと抽出した本文（maxCharsで打ち切り）を返し、link=trueのときはこの接続だけが約10分間ダウンロードできるリンクも返す。フォルダーは中のファイル（document idつき、download_course_fileで開ける）とサブフォルダー（urlをopen_linkに渡す）を返す。授業のチームのサイトなら科目（course）も付く。開けないリンクはstatusとreasonを返す。本人にリンクを開くよう頼む代わりに使う。 / Open a SharePoint / OneDrive link with UniContext’s signed-in Microsoft session (read-only): a file returns its document id and extracted text (link=true adds a ~10-minute download link for this client); a folder returns its files (ids for download_course_file) and subfolders. Unopenable links return status and reason.',
+        'メールや投稿にあるSharePoint / OneDrive for Businessのリンク（共有リンク、ファイルやフォルダーのURL、〜-my.sharepoint.comの個人のOneDrive、Teamsのファイルリンク）を、UniContextのサインイン済みのMicrosoftセッションで開く（読み取りのみ）。ファイルはdocument idと抽出した本文（maxCharsで打ち切り）を返し、link=trueのときはこの接続だけが約10分間ダウンロードできるリンクも返す。フォルダーは中のファイル（document idつき、download_course_fileで開ける）とサブフォルダー（urlをopen_linkに渡す）を返す。授業のチームのサイトなら科目（course）も付く。Microsoft Swayのページは見出しごとの本文・リンク・画像を順に返す（status page）。開けないリンクはstatusとreasonを返す。本人にリンクを開くよう頼む代わりに使う。 / Open a SharePoint / OneDrive link or a Microsoft Sway page with UniContext’s signed-in Microsoft session (read-only): a file returns its document id and extracted text (link=true adds a ~10-minute download link for this client); a folder returns its files (ids for download_course_file) and subfolders. Unopenable links return status and reason.',
     },
     {
       url: z
@@ -68,7 +68,7 @@ export function registerOpenLinkTool(tool: ToolRegistrar, ctx: RegisterContext):
         .min(8)
         .max(MAX_LINK_LENGTH)
         .describe(
-          'SharePoint / OneDriveのURL（メールにあるまま） / The SharePoint or OneDrive URL as it appears',
+          'SharePoint / OneDrive / SwayのURL（メールにあるまま） / The SharePoint, OneDrive or Sway URL as it appears',
         ),
       includeText: z
         .boolean()
@@ -105,6 +105,22 @@ export function registerOpenLinkTool(tool: ToolRegistrar, ctx: RegisterContext):
           });
         });
       const report = await run(a.url, { extract: true });
+      if (report.status === 'page' && report.page) {
+        const { documentId, sections, links, media, ...about } = report.page;
+        return {
+          data: {
+            status: 'page',
+            url: report.url,
+            page: { ...about, documentId, sections, links, media },
+            ...(links.some((l) => l.kind === 'sharepoint' || l.kind === 'sway')
+              ? {
+                  next: 'links の kind が sharepoint・sway のリンク（スライド・配布資料・別の Sway）は open_link にそのまま渡すと中身が読めます / pass the sharepoint and sway links to open_link to read them',
+                }
+              : {}),
+            citations: uc.context.citationsFor([documentId]),
+          },
+        };
+      }
       if (report.status === 'folder')
         return {
           data: {

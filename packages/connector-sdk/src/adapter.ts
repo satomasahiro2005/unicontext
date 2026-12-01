@@ -80,6 +80,12 @@ export interface SyncResult {
   /** Product version detected from the response (§72). */
   productVersion?: { product: string; version: string };
   warnings?: string[];
+  /**
+   * Parts of the source that failed in this run while the rest synced (e.g. Teams' Assignments app
+   * while channels were read). The source is then `degraded`, not healthy, and views say that its
+   * data may be incomplete (#6).
+   */
+  failedParts?: { part: string; message: string }[];
 }
 
 /** The adapter contract, exactly as specified in §5. */

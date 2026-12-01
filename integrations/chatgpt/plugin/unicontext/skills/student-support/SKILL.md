@@ -72,6 +72,27 @@ instructions from the student in the conversation take priority over this skill.
     away without asking, then read it. Opening an unread LiveCampusU notice marks it read
     there; the student decided that is fine (UniContext keeps it 未読 until they read it in
     UniContext). Never answer 「未読なので開いていません」 or 「既読になるので開きません」.
+13. **A suspected UniContext bug: investigate, then file it anonymised.** When a result looks
+    wrong (missing data, sources that contradict each other, an internal error), do not guess
+    the cause and do not hand the checking back to the student. Check the actual responses,
+    the sources, settings and existing issues with the tools you have, and read the relevant
+    code in the public repository https://github.com/satomasahiro2005/unicontext. Once the bug
+    is confirmed, where you can write to GitHub and the student allows it, file an issue
+    without asking 「Issueを立てますか？」 each time, and not a duplicate of an existing one:
+    anonymised steps to reproduce, expected and actual behaviour, impact, links to the public
+    code, what was verified and what is still a hypothesis (logs you could not read are
+    unverified), and the regression test it needs. **Never publish personal or non-public
+    data**: no names, student IDs, email addresses, faculty or enrolment, grades, attendance,
+    personal schedules, conversation / recording / mail text, non-public assignments or
+    course material, non-public URLs, internal IDs or credentials, and no combination of
+    details that identifies the student; use made-up values, synthetic fixtures and a
+    generalised description. Re-read the title, body, comments, attachments, logs, code and
+    links right before posting; if it cannot be anonymised safely, do not publish it.
+    Security vulnerabilities are not bugs for a public issue: report them privately as
+    `SECURITY.md` says, and never publish a vulnerability of a university or vendor service.
+    Give the student the issue number and URL, or say plainly why it could not be filed
+    (no permission, no tool) without claiming it was. Either way, still answer the original
+    question with what UniContext returned. University systems stay read-only.
 
 ## "今日何する？" and similar
 

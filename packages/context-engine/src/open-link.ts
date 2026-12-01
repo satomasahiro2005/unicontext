@@ -7,6 +7,8 @@ import {
   type RawItem,
   supportsFileDownloads,
   supportsLinks,
+  supportsSwayReading,
+  type SwayStoryRead,
 } from '@unicontext/connector-sdk';
 import { errorMessage, ValidationError } from '@unicontext/core';
 import { rawItemId } from '@unicontext/database';
@@ -17,6 +19,14 @@ import {
   type FileStoreOptions,
 } from './files.js';
 import type { UniContext } from './runtime.js';
+import {
+  fetchSwayStory,
+  parseSwayStory,
+  storeSwayPage,
+  swayLookupId,
+  type SwayFetchImpl,
+  type SwayPage,
+} from './sway.js';
 
 /*
  * open_link: a SharePoint / OneDrive link (typically in a university email the AI reads through
@@ -41,7 +51,7 @@ export interface OpenLinkFileEntry {
 
 export interface OpenLinkReport {
   url: string;
-  status: 'file' | 'folder' | LinkFailureStatus;
+  status: 'file' | 'folder' | 'page' | LinkFailureStatus;
   /** Why the link could not be opened (status other than file/folder). */
   reason?: string;
   sourceId?: string;
@@ -58,6 +68,8 @@ export interface OpenLinkReport {
   files?: OpenLinkFileEntry[];
   folders?: LinkSubfolder[];
   truncated?: boolean;
+  /** status page (a Sway): its cards in order, stored as document `documentId` (search, get_document). */
+  page?: SwayPage & { documentId: string; fetchedAt: string; via: 'public' | 'session' };
   warnings: string[];
 }
 
@@ -69,6 +81,72 @@ export interface OpenLinkOptions extends FileStoreOptions {
   /** Download override (the MCP server routes it like download_course_file). */
   downloadFiles?: (refs: string[], options: { extract: boolean }) => Promise<DownloadFilesReport>;
   signal?: AbortSignal;
+  /** HTTP for public Sway pages (tests). */
+  swayFetch?: SwayFetchImpl;
+}
+
+/**
+ * A Sway page (#8): over HTTP when it is shared with anyone, else with the student's Microsoft
+ * session (a source that can read Sway, teams-web). Stored as a document so search and
+ * get_document find it again. Never throws for the link itself.
+ */
+export async function openSway(
+  uc: UniContext,
+  link: string,
+  options: Pick<OpenLinkOptions, 'signal' | 'swayFetch'> = {},
+): Promise<OpenLinkReport> {
+  const base = { url: link, warnings: [] as string[] };
+  let read: SwayStoryRead = await fetchSwayStory(link, {
+    ...(options.swayFetch ? { fetchImpl: options.swayFetch } : {}),
+    ...(options.signal ? { signal: options.signal } : {}),
+  });
+  let via: 'public' | 'session' = 'public';
+  let sourceId: string | undefined;
+  if (read.status === 'authRequired' || read.status === 'forbidden') {
+    const session = uc.sync.sources().find((s) => supportsSwayReading(s.adapter));
+    if (!session)
+      return {
+        ...base,
+        status: read.status,
+        reason: `${read.reason}。サインイン済みの Microsoft セッションで Sway を開ける情報源（teams-web）が設定されていません`,
+      };
+    sourceId = session.sourceId;
+    const adapter = session.adapter;
+    if (!supportsSwayReading(adapter)) return { ...base, status: 'failed', reason: 'unreachable' };
+    try {
+      read = await adapter.readSway(link);
+    } catch (e) {
+      return { ...base, sourceId, status: 'failed', reason: errorMessage(e) };
+    }
+    via = 'session';
+  }
+  if (read.status !== 'ok')
+    return { ...base, ...(sourceId ? { sourceId } : {}), status: read.status, reason: read.reason };
+  const lookupId = read.lookupId || (swayLookupId(link) as string);
+  let page: SwayPage;
+  try {
+    page = parseSwayStory(read.story, { lookupId, ...(read.title ? { title: read.title } : {}) });
+  } catch (e) {
+    return {
+      ...base,
+      status: 'failed',
+      reason: `Sway の内容を読み取れませんでした: ${errorMessage(e)}`,
+    };
+  }
+  if (read.audience) page.audience = read.audience;
+  if (page.sections.length === 0 && page.media.length === 0)
+    return {
+      ...base,
+      status: 'failed',
+      reason: 'Sway は開けたが、本文のカードを見つけられませんでした（未対応の形式の可能性）',
+    };
+  const documentId = storeSwayPage(uc, page);
+  return {
+    ...base,
+    ...(sourceId ? { sourceId } : {}),
+    status: 'page',
+    page: { ...page, documentId, fetchedAt: uc.clock.now().toISOString(), via },
+  };
 }
 
 function linkSources(uc: UniContext): { sourceId: string; adapter: LinkResolvingAdapter }[] {
@@ -109,6 +187,7 @@ export async function openLink(
   if (!link) throw new ValidationError('give a link');
   if (link.length > MAX_LINK_LENGTH)
     throw new ValidationError(`the link is longer than ${MAX_LINK_LENGTH} characters`);
+  if (swayLookupId(link)) return openSway(uc, link, options);
   const base = { url: link, warnings: [] as string[] };
   const sources = linkSources(uc);
   if (sources.length === 0)
@@ -123,7 +202,8 @@ export async function openLink(
     return {
       ...base,
       status: 'unsupported',
-      reason: 'SharePoint / OneDriveのリンクではありません / not a SharePoint or OneDrive link',
+      reason:
+        'SharePoint / OneDrive / Swayのリンクではありません / not a SharePoint, OneDrive or Sway link',
     };
   const { sourceId, adapter } = source;
   const stores = uc.sync.stores;

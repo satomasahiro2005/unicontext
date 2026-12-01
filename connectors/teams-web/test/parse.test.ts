@@ -183,6 +183,19 @@ describe('read-only request policy', () => {
     ['POST', 'https://example.sharepoint.com/sites/s/_api/search/postquery', 'abort'],
     ['POST', 'https://browser.events.data.microsoft.com/OneCollector/1.0/', 'abort'],
     ['POST', 'https://teams.cloud.microsoft/registrar/prod/V2/registrations', 'abort'],
+    // Sway (open_link #8): only the content read; the view counter and analytics stay blocked
+    [
+      'POST',
+      'https://sway.cloud.microsoft/s/AbCdEfGh12345678/get?currentClientVersion=201',
+      'continue',
+    ],
+    [
+      'POST',
+      'https://sway.cloud.microsoft/sway/v1.0/AbCdEfGh12345678/analytics?timeSpent=0',
+      'abort',
+    ],
+    ['POST', 'https://sway.cloud.microsoft/s/AbCdEfGh12345678/edit', 'abort'],
+    ['POST', 'https://teams.cloud.microsoft/s/AbCdEfGh12345678/get', 'abort'],
   ])('%s %s → %s', (method, url, expected) => {
     expect(routeDecision(method, url)).toBe(expected);
   });

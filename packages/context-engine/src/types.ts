@@ -1,3 +1,4 @@
+import type { SubmissionOpening } from './submission-opening.js';
 import type {
   ChangeEventType,
   EntityKind,
@@ -371,6 +372,8 @@ export interface CourseAssignmentItem extends Cited {
   title: string;
   dueAt: string | undefined;
   availableFrom: string | undefined;
+  /** 提出受付開始: set / not_set / not_fetched / not_provided, with the zoned time and its source. */
+  opensAt: SubmissionOpening;
   points: number | undefined;
   /** The assignment's text as the source gives it (first 300 characters; get_assignment has all). */
   description?: string;
@@ -672,6 +675,27 @@ export interface CourseContext extends BundleBase<'course'> {
   historicalResources?: HistoricalResource[] | undefined;
   /** The earlier offerings of this course (derived pointer, never an identity link). */
   lineage?: CourseLineageView | undefined;
+  /** Whether Teams is read for this course (#6); absent when no Teams source holds any team. */
+  teams?: CourseTeamsStatus | undefined;
+}
+
+/**
+ * Teams for one course, apart from the Teams source's overall health (#6):
+ * - linked: this year's class team is read and tied to the course.
+ * - past_years_only: only earlier years' teams of the same course are known (this year's team is
+ *   missing from the list: not joined yet, or the list UniContext read is incomplete).
+ * - not_found: no team of this course at all.
+ * `assignments` tells "none listed" from "not read" (the Assignments app failed).
+ */
+export interface CourseTeamsStatus {
+  status: 'linked' | 'past_years_only' | 'not_found';
+  current: { id: string; title: string; academicYear: number | undefined }[];
+  pastYears: { id: string; title: string; academicYear: number | undefined }[];
+  /** How Teams was read: ok / partial (a part failed) / auth_required / stale / failing / never_synced. */
+  sourceHealth: string;
+  assignments: 'listed' | 'none_listed' | 'not_read' | 'no_team';
+  assignmentCount: number;
+  note: string;
 }
 
 export interface TeamsActivityContext extends BundleBase<'teams-activity'> {

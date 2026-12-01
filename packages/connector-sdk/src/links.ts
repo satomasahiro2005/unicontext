@@ -64,3 +64,30 @@ export function supportsLinks(adapter: SourceAdapter): adapter is LinkResolvingA
   const a = adapter as Partial<LinkResolvingAdapter>;
   return typeof a.resolveLink === 'function' && typeof a.canOpenLink === 'function';
 }
+
+/**
+ * A Microsoft Sway page's content (#8): the render model `POST /s/<id>/get` returns. Read over HTTP
+ * for a Sway shared with anyone; an adapter with the student's Microsoft session reads one limited
+ * to the organisation (`SwayReadingAdapter`).
+ */
+export type SwayStoryRead =
+  | {
+      status: 'ok';
+      /** Page URL after redirects. */
+      url: string;
+      lookupId: string;
+      title?: string;
+      /** StoryAudience, e.g. AnyoneWithLink / TenantWithLink. */
+      audience?: string;
+      story: unknown;
+    }
+  | { status: LinkFailureStatus; reason: string };
+
+export interface SwayReadingAdapter extends SourceAdapter {
+  /** Open the Sway page in the signed-in browser and read its content (read-only). */
+  readSway(url: string): Promise<SwayStoryRead>;
+}
+
+export function supportsSwayReading(adapter: SourceAdapter): adapter is SwayReadingAdapter {
+  return typeof (adapter as Partial<SwayReadingAdapter>).readSway === 'function';
+}

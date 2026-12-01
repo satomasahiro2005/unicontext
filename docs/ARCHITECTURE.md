@@ -670,12 +670,12 @@ One read-only door to any document UniContext knows, for MCP `get_document` (the
 document itself, so the student is never asked to paste or screenshot it).
 
 - `resolveDocument(uc, ref, {filesDir?, downloadFiles?}) → DocumentHandle {id, ref, sourceId, title,
-  mimeType, sizeBytes, sourcePath, citations, candidates?, fetch(), storedPages()}`. `ref` is a
+mimeType, sizeBytes, sourcePath, citations, candidates?, fetch(), storedPages()}`. `ref` is a
   `document:` / `material:` / `announcement:` id, a search hit id (a `documentChunk:` → its
   document), `<course>/<path>` (`files.ts resolveFileRef`), or a path inside a local-files root
   (roots come from the indexed `file.document` raw items; a path outside them, or a link that leads
   out of them, is refused). `fetch()` returns `{ok: true, path | bytes}` or `{ok: false,
-  unsupported: {reason, openUrl?}}` and tries, in order: the file on this computer (local-files);
+unsupported: {reason, openUrl?}}` and tries, in order: the file on this computer (local-files);
   a `FileDownloadAdapter` source through `downloadCourseFiles` (Teams, the VPN file share, Ed
   attachments; the existing cache under `<files dir>/<source>/cache` is reused, and the daemon's
   `downloadFiles` hook is used when given); the raw blob of the item (wordpress-portal PDFs);
@@ -687,9 +687,9 @@ document itself, so the student is never asked to paste or screenshot it).
 - `files.ts` passes the document next to its raw item to `describeFile` (one raw item, e.g. an
   Ed lesson, can hold several files) and keys the cache by the `externalId` the adapter returns.
 - `readDocument(handle, {pages?, render?, defaultPages = 5, maxImages = 8, maxImageBase64, ocr}) →
-  DocumentRead {document, kind, pageCount?, pages: [{index, kind: page | slide | image, text,
-  ocrText?, origin?, needsVision?}], images: DocumentImage[], warnings, citations, unsupported?,
-  fromStoredText?}`. It never throws for a document that exists: bytes it cannot get, or a file that
+DocumentRead {document, kind, pageCount?, pages: [{index, kind: page | slide | image, text,
+ocrText?, origin?, needsVision?}], images: DocumentImage[], warnings, citations, unsupported?,
+fromStoredText?}`. It never throws for a document that exists: bytes it cannot get, or a file that
   does not open, give `unsupported` / a warning plus the text UniContext stored (`fromStoredText`).
   `parsePageSpec` reads `"1-5"`, `"2,4-6"`, `3` or a number list.
 - `render/`: **PDF** (`pdf.ts`) page-by-page text with unpdf and, per page, a picture through
@@ -706,7 +706,7 @@ document itself, so the student is never asked to paste or screenshot it).
   `ocrText` (`origin: 'ocr'`); otherwise the picture goes to the client's own vision.
 - MCP `get_document` (`apps/mcp/src/document.ts`, `registerDocumentTools`) builds its
   `CallToolResult` directly: a text JSON envelope `{document, kind, pageCount, pages, images,
-  truncated, warnings, citations, answerHint, unsupported?}` followed by `{type: 'image'}` items.
+truncated, warnings, citations, answerHint, unsupported?}` followed by `{type: 'image'}` items.
   Local surface: at most 8 images, each at most 1.5 MB base64, 6 MB in all; remote: 4 images, 3 MB in
   all, and no local paths. Without `pages` the first 5 are returned with `pageCount` and the
   `pages:` to ask for next; `maxChars` (default 20000) cuts the text.
@@ -785,7 +785,7 @@ coverageTrusted}`. `nextActionHost()` is the read model shared by the engine and
   citations, from the deadline coverage; `unknown` when unmatched). A class whose meeting depends
   on a group the student has not registered gives one `group_unknown` item per course.
 
-  *Stages.* A deadline (stated or estimated) has `notifyStage`: `24h` (≤ 24 h left, warning), `6h`
+  _Stages._ A deadline (stated or estimated) has `notifyStage`: `24h` (≤ 24 h left, warning), `6h`
   (≤ 6 h, critical), `final` (critical; the last 2 h before the deadline. The other trigger, the deadline's own day after
   22:00 local, never comes earlier: such a deadline is at most 23:59. So the 23時台 rule is this stage; `1h` is reserved in the list and
   never produced, the last two hours being `final`) and `overdue` (critical; the due time passed, the
@@ -802,6 +802,7 @@ coverageTrusted}`. `nextActionHost()` is the read model shared by the engine and
   the night rule stays the client's. Such an item is not marked as told (the client's mark and
   `since` stay put): it comes back in `items` on every call until 08:00, and from 08:00 without
   `quietUntil`, when the client sends it once.
+
 - `briefing(uc, clientId, {kind?, dryRun?})` (MCP `get_briefing`): thin wrapper over the two —
   morning (< 11:00) / evening (≥ 17:00) / check by local time; classes of the day, top action,
   must-do, unsubmitted ≤ 72 h, unknown due dates estimated ≤ 72 h (「締切不明（早めの推定）: …」), news since the client's last briefing (its own `briefing` scope of
@@ -1162,7 +1163,7 @@ the description tells the AI to call it without asking whenever the student says
 own inference. Output `{taskId, title, previousStatus, status, steps, percent?, additionId}`.
 
 - Storage (no migration): a fact `task:progress` with value `{status, steps?: [{label, done}], percent?,
-  statement, statedAt}` and the quote as `evidence`. Tasks are records, not entities, so the fact hangs
+statement, statedAt}` and the quote as `evidence`. Tasks are records, not entities, so the fact hangs
   on a pseudo person derived from the task id (`taskProgressSubject`), one slot per task; the newest
   `statedAt` wins (`latestTaskProgress`). The fact is `extracted` (an AI produced it: FactSchema §48 allows
   no AI-made `user` fact); the status it sets is the student's own (`statusSetBy: 'user'`).
@@ -1206,6 +1207,23 @@ own inference. Output `{taskId, title, previousStatus, status, steps, percent?, 
   with its text, quiz questions (prompt, choices, the student's saved answer) and files; never answer keys.
   It reads live only where there is content (an Ed lesson); for sources whose on-request read is just
   the submission state (`lcu.assignment`, `teamsweb.assignment`) it answers from what is stored.
+  Every assignment view (`get_assignments`, `get_assignment`, `get_course`) carries `opensAt`, the
+  submission window's opening (#5, `submission-opening.ts`), apart from the deadline: `set` (UTC `at`
+  and `local` with the university's offset, the source field in `note`, citations), `not_set` (the
+  source has the field and it is empty: LiveCampusU 提出期間 without a start, Teams without
+  assignedDateTime, an Ed lesson without availableAt), `not_fetched` (a Teams bot card only) or
+  `not_provided` (deadlines from text, chat, recordings). Never estimated.
+  Microsoft Sway (#8, `context-engine/src/sway.ts`): `open_link` and `get_document` accept
+  sway.office.com / sway.cloud.microsoft links (same page; only Sway's hosts are contacted, every
+  redirect hop checked). A Sway shared with anyone is read over HTTP (the page shell's settings, then
+  the read-only `POST /s/<id>/get` with countView=false); one limited to the organisation falls back
+  to teams-web's signed-in browser (`readSway`, the route policy lets only that POST through). The
+  render model becomes cards in order (headings, paragraphs, links tagged sharepoint / sway / web,
+  images and embeds), stored as document `document:<sway, lookupId>` (Markdown text, one chunk per
+  card, cited 「Sway <取得時刻>」, the course of the assignment / notice that links to it) so search
+  finds it. `get_assignment` opens the Sway links in the assignment's text (`linkedPages`, stored copy
+  with refresh=false). Failures come back as authRequired / forbidden / notFound / unsupported /
+  failed with the reason.
   `verify_submission` (`verify-submission.ts`) is the check right after the student says they handed
   something in: it re-reads that ONE assignment through the same `fetchDetailsOnRequest` path
   (Ed: the `details` rule incl. `list_lessons` for the lesson's progress; LiveCampusU: the

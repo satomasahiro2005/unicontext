@@ -4,6 +4,7 @@ import type {
   CourseRef,
   EstimatedDue,
   RecordedMarker,
+  SubmissionOpening,
   UniContext,
 } from '@unicontext/context-engine';
 import { toCitation, uniqueCitations } from '@unicontext/provenance';
@@ -31,6 +32,11 @@ export interface AssignmentItem {
    * basis, range and where to confirm. Plan against it; never present it as the deadline.
    */
   estimatedDue?: EstimatedDue | undefined;
+  /**
+   * 提出受付開始, separate from dueAt (#5): status set (at / local with offset) / not_set / not_fetched
+   * / not_provided, never estimated.
+   */
+  opensAt: SubmissionOpening;
   evidence: string | undefined;
   /** What the student told / a recording said about it (a to-do linked to this assignment). */
   details?: string | undefined;
@@ -114,6 +120,7 @@ export function buildAssignments(uc: UniContext, filter: AssignmentFilter = {}):
         overdue: t.status !== PAST_TERM_STATUS && hoursLeft !== undefined && hoursLeft < 0,
         hoursLeft,
         ...(estimatedDue ? { estimatedDue } : {}),
+        opensAt: uc.context.submissionOpening(t.assignmentId),
         evidence: t.evidence ?? recorded?.evidence,
         ...(() => {
           const details = linkedTodoDetails(t.notes);

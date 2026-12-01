@@ -277,7 +277,7 @@ export function freshnessHint(data: unknown): string | undefined {
 export interface SourceFreshness {
   sourceId: string;
   label: string;
-  health: 'ok' | 'auth_required' | 'stale' | 'failing' | 'never_synced';
+  health: 'ok' | 'partial' | 'auth_required' | 'stale' | 'failing' | 'never_synced';
   lastSuccessAt?: string | undefined;
   ageMinutes?: number | undefined;
   intervalMinutes?: number | undefined;

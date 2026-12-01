@@ -1,5 +1,10 @@
 import { isIdOf } from '@unicontext/canonical-model';
-import type { Citation, CourseRef, UniContext } from '@unicontext/context-engine';
+import type {
+  Citation,
+  CourseRef,
+  SubmissionOpening,
+  UniContext,
+} from '@unicontext/context-engine';
 import { markupToText, NotFoundError, ValidationError } from '@unicontext/core';
 import type { RawItemRecord } from '@unicontext/database';
 import { ALL_TASK_STATUSES, buildAssignments, type AssignmentItem } from './assignments.js';
@@ -84,6 +89,8 @@ export interface AssignmentDetailView {
     course: CourseRef | undefined;
     dueAt: string | undefined;
     availableFrom: string | undefined;
+    /** 提出受付開始 (#5): status and zoned time, separate from dueAt; never estimated. */
+    opensAt: SubmissionOpening;
     description: string | undefined;
     submissionType: string | undefined;
     /** Status of the submission system (Ed progress → submitted / not_submitted). */
@@ -385,6 +392,7 @@ export function buildAssignmentDetail(uc: UniContext, assignmentId: string): Ass
       course: uc.context.courseRef(a.courseOfferingId),
       dueAt: a.dueAt ?? task?.dueAt,
       availableFrom: a.availableFrom,
+      opensAt: uc.context.submissionOpening(a.id),
       description: a.description,
       submissionType: a.submissionType,
       submissionStatus: submission?.status,

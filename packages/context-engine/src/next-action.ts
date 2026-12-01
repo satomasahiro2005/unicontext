@@ -864,6 +864,8 @@ export function coverageGapText(g: CoverageGap, nowMs: number): string {
   if (g.kind === 'deadlines_not_synced') return `${g.label}の課題は同期していない`;
   if (g.kind === 'unknown_due') return '締切が分からない課題がある';
   switch (g.health) {
+    case 'partial':
+      return `${g.label}の一部が取れていない（締切が欠けている可能性）`;
     case 'auth_required':
       return `${g.label}にログインできていない（締切が取れていない可能性）`;
     case 'failing':

@@ -276,6 +276,7 @@ export class SyncEngine {
       const completeTypes = new Set<string>();
       const backfill = new Set<string>();
       let version: { product: string; version: string } | undefined;
+      const failedParts = new Map<string, string>();
       do {
         const result = await source.adapter.sync({
           mode,
@@ -290,6 +291,7 @@ export class SyncEngine {
         for (const k of Object.keys(raw) as (keyof IngestReport)[]) raw[k] += r[k];
         for (const t of result.complete?.sourceTypes ?? []) completeTypes.add(t);
         if (result.productVersion) version = result.productVersion;
+        for (const f of result.failedParts ?? []) failedParts.set(f.part, f.message);
         for (const w of result.warnings ?? [])
           this.logger.warn('adapter warning', { sourceId, warning: w });
         last = result;
@@ -316,7 +318,7 @@ export class SyncEngine {
         ...(backfill.size ? { backfillRawItemIds: backfill } : {}),
       });
       this.stores.raw.touchSourceSync(sourceId, this.clock.now().toISOString());
-      const health = await this.recordSuccess(source, version);
+      const health = await this.recordSuccess(source, version, failedParts);
       const report: SyncRunReport = {
         sourceId,
         mode,
@@ -786,10 +788,18 @@ export class SyncEngine {
   private async recordSuccess(
     source: RegisteredSource,
     version: { product: string; version: string } | undefined,
+    failedParts: ReadonlyMap<string, string> = new Map(),
   ): Promise<HealthState> {
     const now = this.clock.now().toISOString();
     let state: HealthState = 'healthy';
     let message: string | undefined;
+    if (failedParts.size > 0) {
+      // The run finished but part of the source did not: not healthy (#6).
+      state = 'degraded';
+      message = `一部を取得できていません / partly failed: ${[...failedParts]
+        .map(([part, m]) => `${part}: ${m.split(/\r?\n/)[0]?.slice(0, 160) ?? ''}`)
+        .join('; ')}`;
+    }
     let detected = version;
     if (
       !detected &&

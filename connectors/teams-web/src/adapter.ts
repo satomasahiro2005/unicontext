@@ -20,6 +20,7 @@ import type {
   RawItem,
   SyncInput,
   SyncResult,
+  SwayStoryRead,
 } from '@unicontext/connector-sdk';
 import {
   AuthRequiredError,
@@ -314,6 +315,8 @@ interface RunOutput {
   version: string;
   completeTypes: string[];
   counts: Record<string, number>;
+  /** Parts that failed while the run went on (#6): the source is degraded, not healthy. */
+  failedParts: { part: string; message: string }[];
 }
 
 /**
@@ -396,7 +399,14 @@ export class TeamsWebAdapter
     }
     const r = out.result;
     this.lastRunCounts = r.counts;
-    this.healthState = { state: 'healthy', checkedAt: now, lastSuccessAt: now };
+    this.healthState = r.failedParts.length
+      ? {
+          state: 'degraded',
+          checkedAt: now,
+          lastSuccessAt: now,
+          message: r.failedParts.map((f) => `${f.part}: ${f.message}`).join('; '),
+        }
+      : { state: 'healthy', checkedAt: now, lastSuccessAt: now };
     return {
       items: r.items,
       ...(r.deletions.length ? { deletions: r.deletions } : {}),
@@ -404,6 +414,7 @@ export class TeamsWebAdapter
       productVersion: { product: PRODUCT, version: r.version },
       ...(r.completeTypes.length ? { complete: { sourceTypes: r.completeTypes } } : {}),
       ...(r.warnings.length ? { warnings: r.warnings } : {}),
+      ...(r.failedParts.length ? { failedParts: r.failedParts } : {}),
     };
   }
 
@@ -434,10 +445,14 @@ export class TeamsWebAdapter
       filesDeleted: 0,
       textExtracted: 0,
     };
+    const failedParts: { part: string; message: string }[] = [];
+    let channelFailures = 0;
     const soft = (what: string, e: unknown): void => {
       if (e instanceof AuthRequiredError || e instanceof RateLimitedError) throw e;
       warnings.push(`${what}: ${errorMessage(e)}`);
       log.warn(`teams-web: ${what} failed`, { error: errorMessage(e) });
+      if (what.startsWith('channel ')) channelFailures++;
+      else failedParts.push({ part: what, message: errorMessage(e) });
     };
 
     const { version } = await client.open();
@@ -450,6 +465,18 @@ export class TeamsWebAdapter
       throw new ConnectorError('The Teams client listed no teams (cache not ready?)');
     counts.teams = teams.length;
     counts.channels = teams.reduce((n, t) => n + t.channels.length, 0);
+    // Diagnosis of a partial team list (#6): how many cached databases, and whether the list had
+    // stopped changing when it was read.
+    counts.cacheDatabases = conv.databases?.length ?? 0;
+    const staleDatabases = (conv.databases ?? []).filter((d) => !d.live && d.sameAccount);
+    if (staleDatabases.length)
+      log.info('teams-web: more than one conversation cache for this account; merged', {
+        databases: conv.databases,
+      });
+    const listSettled = conv.settled !== false;
+    if (!listSettled) warnings.push('team list was still changing when it was read');
+    const classIds = new Set(teams.map((t) => t.groupId));
+    const unresolvedClasses = new Set<string>();
 
     // 1. Assignments (first, so their authors are known as instructors for the posts below).
     let workComplete = false;
@@ -474,6 +501,10 @@ export class TeamsWebAdapter
               : {}),
           });
           const classId = str(a.classId);
+          // Only recent work counts: an archived old class may be gone from the cached list.
+          const when = Date.parse(str(a.dueDateTime) ?? str(a.assignedDateTime) ?? '');
+          const recent = Number.isFinite(when) && this.now().getTime() - when < 150 * 86_400_000;
+          if (classId && recent && !classIds.has(classId)) unresolvedClasses.add(classId);
           const author = str((a.createdBy as { user?: { id?: unknown } } | undefined)?.user?.id);
           if (classId && author) {
             const list = new Set(state.instructors[classId] ?? []);
@@ -485,6 +516,12 @@ export class TeamsWebAdapter
         counts.assignments = work.items.length;
         workComplete = work.complete && work.items.length > 0;
         if (workComplete) completeTypes.push('teamsweb.assignment');
+        else if (!work.complete)
+          // Not listed completely (app or tabs not reached): not the same as "no assignments".
+          failedParts.push({
+            part: 'assignments',
+            message: `the Assignments app was not listed completely (${work.items.length} item(s) read)`,
+          });
       } catch (e) {
         soft('assignments', e);
       }
@@ -556,14 +593,27 @@ export class TeamsWebAdapter
         externalId: team.groupId,
         payload: teamPayload(team, state.creatorNames[team.groupId]),
       });
+    // The list is complete only when it had settled, did not shrink sharply, and holds every class
+    // the Assignments service names (a class with work but no team = the list is missing teams).
     const shrunk = state.teamCount !== undefined && teams.length < state.teamCount / 2;
+    counts.unresolvedClasses = unresolvedClasses.size;
     if (shrunk)
       warnings.push(`team list shrank from ${state.teamCount} to ${teams.length}; not deleting`);
-    else completeTypes.push('teamsweb.team');
+    if (unresolvedClasses.size > 0)
+      failedParts.push({
+        part: 'teams',
+        message: `the Assignments service names ${unresolvedClasses.size} class(es) missing from the team list (the cached list is incomplete)`,
+      });
+    if (!shrunk && listSettled && unresolvedClasses.size === 0) completeTypes.push('teamsweb.team');
     state.teamCount = teams.length;
+    if (channelFailures > 0)
+      failedParts.push({
+        part: 'channels',
+        message: `${channelFailures} channel(s) could not be read`,
+      });
 
     log.info('teams-web run', counts);
-    return { items, deletions, warnings, version, completeTypes, counts };
+    return { items, deletions, warnings, version, completeTypes, counts, failedParts };
   }
 
   private emitChain(
@@ -814,6 +864,24 @@ export class TeamsWebAdapter
       pause: (ms) => this.pause(ms),
       logger: this.options.logger,
     });
+  }
+
+  /** A Sway limited to the organisation, read with the signed-in session (open_link #8). */
+  async readSway(url: string): Promise<SwayStoryRead> {
+    const out = await this.options.withClient(async (client) =>
+      client.readSway
+        ? client.readSway(url)
+        : ({
+            status: 'unsupported',
+            reason: 'この Teams クライアントは Sway を開けません',
+          } as const),
+    );
+    if ('auth' in out)
+      return {
+        status: 'authRequired',
+        reason: out.auth.message ?? 'Microsoft のサインインが必要です / Microsoft sign-in required',
+      };
+    return out.result;
   }
 
   // -------------------------------------------------------------------------------------------

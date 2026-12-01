@@ -1,4 +1,6 @@
 import { McpServer, ResourceTemplate } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { BUG_REPORT_INSTRUCTION_EN, BUG_REPORT_INSTRUCTION_JA } from './bug-report.js';
+import { swayPagesOf } from './sway-pages.js';
 import { ErrorCode, McpError, type CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import {
   entityLabel,
@@ -334,6 +336,8 @@ export const SERVER_INSTRUCTIONS = [
   ANNOUNCEMENT_CONTENT_INSTRUCTION_EN,
   NEXT_ACTION_INSTRUCTIONS_EN,
   OPEN_LINK_INSTRUCTION_EN,
+  BUG_REPORT_INSTRUCTION_JA,
+  BUG_REPORT_INSTRUCTION_EN,
   DOCUMENT_INSTRUCTION_JA,
   TASK_PROGRESS_INSTRUCTION_JA,
   'answerHint に「◯◯ は N分前の情報です。refresh_sources で更新できます」とあるときは、学生に確認を頼まず先に refresh_sources を呼んで読み直してから答えてください（hint にある情報源の id だけを sources に指定する。全部を読み直さない。大学には読みに行くだけで、何も送信しません）。',
@@ -347,7 +351,7 @@ export const REMOTE_SERVER_INSTRUCTIONS = [
   '情報がない・見つからないときは推測を事実のように言わず、そう伝えてください。',
   '締切について: UniContextに締切が載っていないことは、締切が無いことを意味しません。get_deadlines・get_today・get_week・get_course の coverage に、締切をどの情報源から取ったか、各情報源の状態（ok / auth_required / stale / failing / never_synced）、欠け（gaps: 止まっている情報源・課題を同期していない場所にもある科目・期限不明の課題）が入っています。coverage.complete が false なら必ずそのことを伝え、gaps の確認先（例: Ed Discussionを直接見る）を伝えてください。coverage を確かめずに「期限はない」「余裕がある」と言ってはいけません。',
   UNKNOWN_DEADLINE_POLICY_JA,
-  'この接続では何も変更できません。履修計画はsearch_syllabus・get_syllabus・get_credit_summaryで調べ、登録はユーザー本人が大学のシステムで行います。',
+  'この接続ではUniContextも大学のシステムも何も変更できません。履修計画はsearch_syllabus・get_syllabus・get_credit_summaryで調べ、登録はユーザー本人が大学のシステムで行います。',
   ATTENDANCE_INSTRUCTION_JA,
   ASSIGNMENT_CONTENT_INSTRUCTION_JA,
   VERIFY_SUBMISSION_INSTRUCTION_JA,
@@ -362,6 +366,8 @@ export const REMOTE_SERVER_INSTRUCTIONS = [
   VERIFY_SUBMISSION_INSTRUCTION_EN,
   NEXT_ACTION_INSTRUCTIONS_EN,
   OPEN_LINK_INSTRUCTION_EN,
+  BUG_REPORT_INSTRUCTION_JA,
+  BUG_REPORT_INSTRUCTION_EN,
   DOCUMENT_INSTRUCTION_JA,
 ].join('\n');
 
@@ -398,6 +404,8 @@ export const REMOTE_WRITE_SERVER_INSTRUCTIONS = [
   ANNOUNCEMENT_CONTENT_INSTRUCTION_EN,
   NEXT_ACTION_INSTRUCTIONS_EN,
   OPEN_LINK_INSTRUCTION_EN,
+  BUG_REPORT_INSTRUCTION_JA,
+  BUG_REPORT_INSTRUCTION_EN,
   DOCUMENT_INSTRUCTION_JA,
   TASK_PROGRESS_INSTRUCTION_JA,
 ].join('\n');
@@ -730,7 +738,7 @@ export function createMcpServer(deps: McpDeps): McpServer {
     {
       title: '科目の全体像',
       description:
-        '1科目の全体像（担当・教室・授業のある期間 termPart（後期前半・後期後半・後期（前半・後半））・今後の授業・直近の講義・締切・お知らせ・資料・Teamsの投稿・フォルダごとのファイル・課題と提出状況・変更・食い違い）を全ソース統合で返す。courseOfferingId には id のほか「データベース」のような科目名や科目コードも使える。 / One course across all sources, including Teams posts (discussion), files with folders, and assignments with submission status. Accepts an id or a fuzzy title / course code. 締切の coverage（情報源・状態・欠け gaps）も返す: 欠けがあれば伝え、載っていないことを締切なしと扱わない。 / Includes deadline coverage (sources, health, gaps): an empty list is not "no deadline".',
+        '1科目の全体像（担当・教室・授業のある期間 termPart（後期前半・後期後半・後期（前半・後半））・今後の授業・直近の講義・締切・お知らせ・資料・Teamsの投稿・フォルダごとのファイル・課題と提出状況（提出受付の開始 opensAt つき）・変更・食い違い）を全ソース統合で返す。courseOfferingId には id のほか「データベース」のような科目名や科目コードも使える。 / One course across all sources, including Teams posts (discussion), files with folders, and assignments with submission status. Accepts an id or a fuzzy title / course code. 締切の coverage（情報源・状態・欠け gaps）も返す: 欠けがあれば伝え、載っていないことを締切なしと扱わない。 / Includes deadline coverage (sources, health, gaps): an empty list is not "no deadline".',
     },
     { courseOfferingId: courseIdField },
     (a) => {
@@ -949,7 +957,7 @@ export function createMcpServer(deps: McpDeps): McpServer {
     {
       title: '課題一覧',
       description:
-        '課題・レポート・提出物の一覧（締切順）。既定は未完了のみで、includeCompleted=true で提出済み・完了も含める。status "submitted" は提出システムが確認した場合にのみ付く（AI は提出済みにできない）。課題を解く・設問を見るときは assignmentId（または taskId）で get_assignment を呼ぶ。提出した直後に提出できたかを確かめるときは verify_submission を呼ぶ。終了した学期の未提出課題（expired_past_term）は既定で出さず、includePast=true で含める。 / Assignments sorted by due date. Default: open only, without unfinished work of ended terms (includePast=true adds it). Task status `submitted` can only come from the submission system. To work on one, call get_assignment with its assignmentId / taskId (full prompts, choices, files, saved answers); right after the student submits, confirm it with verify_submission.',
+        '課題・レポート・提出物の一覧（締切順）。既定は未完了のみで、includeCompleted=true で提出済み・完了も含める。status "submitted" は提出システムが確認した場合にのみ付く（AI は提出済みにできない）。課題を解く・設問を見るときは assignmentId（または taskId）で get_assignment を呼ぶ。提出した直後に提出できたかを確かめるときは verify_submission を呼ぶ。終了した学期の未提出課題（expired_past_term）は既定で出さず、includePast=true で含める。提出受付の開始は締切と別の opensAt（status: set=日時あり(local はタイムゾーン付き) / not_set=情報源で未設定 / not_fetched=未取得 / not_provided=情報源に項目なし）。推測で埋めない。 / Assignments sorted by due date. opensAt is when submissions open (separate from dueAt; status set / not_set / not_fetched / not_provided, never estimated). Default: open only, without unfinished work of ended terms (includePast=true adds it). Task status `submitted` can only come from the submission system. To work on one, call get_assignment with its assignmentId / taskId (full prompts, choices, files, saved answers); right after the student submits, confirm it with verify_submission.',
     },
     {
       courseOfferingId: courseIdField.optional(),
@@ -973,7 +981,7 @@ export function createMcpServer(deps: McpDeps): McpServer {
     {
       title: '課題の中身',
       description:
-        "課題1件の中身を、解くのに要るところまで返す: 締切・状態・出典・本文（assignment.description）に加え、学務情報システムの課題なら参考資料（files[]、id を get_document / download_course_file に渡すと中身が読める）と本文を読めたか（content.status: fetched / empty=本文なし / notFetched=未取得）、Ed Lessons の課題なら全スライドを順に（本文、クイズの各設問=質問1・質問2…の本文と選択肢、添付ファイルの名前とリンク、本人が Ed に保存済みの回答）。id は get_assignments の assignmentId / taskId、get_course の assignment:… の id、または search で見つけた Ed の設問・スライドの document:… の id。既定で Ed から読み直す（読み取りのみ。回答の保存・提出・既読化はしない）。正解・解説は返さない。 / One assignment with what it takes to work on it: deadline, status, sources and, for an Ed lesson, every slide in order with its text, each quiz question (質問1, 質問2, ...) with prompt and choices, file names and links, and the student's own saved answers. Read live from Ed by default (read-only: never saves, submits or marks anything). Never returns answer keys.",
+        "課題1件の中身を、解くのに要るところまで返す: 締切・提出受付の開始（opensAt）・状態・出典・本文（assignment.description）に加え、学務情報システムの課題なら参考資料（files[]、id を get_document / download_course_file に渡すと中身が読める）と本文を読めたか（content.status: fetched / empty=本文なし / notFetched=未取得）、Ed Lessons の課題なら全スライドを順に（本文、クイズの各設問=質問1・質問2…の本文と選択肢、添付ファイルの名前とリンク、本人が Ed に保存済みの回答）。id は get_assignments の assignmentId / taskId、get_course の assignment:… の id、または search で見つけた Ed の設問・スライドの document:… の id。既定で Ed から読み直す（読み取りのみ。回答の保存・提出・既読化はしない）。正解・解説は返さない。 / One assignment with what it takes to work on it: deadline, status, sources and, for an Ed lesson, every slide in order with its text, each quiz question (質問1, 質問2, ...) with prompt and choices, file names and links, and the student's own saved answers. Read live from Ed by default (read-only: never saves, submits or marks anything). Never returns answer keys.",
     },
     {
       id: z
@@ -1060,6 +1068,17 @@ export function createMcpServer(deps: McpDeps): McpServer {
         notes.push('学務情報システムの課題画面に本文はありません（取り込み済み）。');
       if (detail.content?.referencesComplete === false)
         notes.push('参考資料の一覧を読めなかったため、files は欠けている可能性があります。');
+      // Sway pages the assignment points to (「レポート課題は下記のページで与えています」, #8).
+      const linkedPages = await swayPagesOf(
+        uc,
+        detail.assignment.description,
+        a.refresh !== false,
+        deps.openLink ? (url) => deps.openLink!(url, { extract: false }) : undefined,
+      );
+      if (linkedPages.some((p) => p.status === 'page'))
+        notes.push(
+          'この課題の本文が指す Sway のページを linkedPages に読みました。設問がそこにあることがあります。中の SharePoint のスライド・資料のリンクは open_link で開けます。',
+        );
       const hint = detail.lesson
         ? '設問は lesson.slides[].questions（質問1・質問2…）にあります。回答の保存・提出は本人が Ed で行います（UniContext からはしません）。myAnswer は本人が Ed に保存した回答です。出典として Ed のレッスンの URL を添えてください。'
         : detail.files?.length
@@ -1068,9 +1087,15 @@ export function createMcpServer(deps: McpDeps): McpServer {
       return {
         data: {
           ...detail,
+          ...(linkedPages.length ? { linkedPages } : {}),
           ...(fetch ? { fetch } : {}),
           ...(notes.length ? { notes } : {}),
-          citations: detail.assignment.citations,
+          citations: [
+            ...detail.assignment.citations,
+            ...linkedPages.flatMap((p) =>
+              p.documentId ? uc.context.citationsFor([p.documentId]) : [],
+            ),
+          ],
         },
         ...(hint ? { options: { hint } } : {}),
       };

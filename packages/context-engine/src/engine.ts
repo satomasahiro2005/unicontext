@@ -52,7 +52,7 @@ import {
   createStores,
   type UniContextDatabase,
 } from '@unicontext/database';
-import type { IdentityResolver } from '@unicontext/identity';
+import { normalizeCourseTitle, type IdentityResolver } from '@unicontext/identity';
 import {
   buildCapabilityCoverage,
   buildDeadlineCoverage,
@@ -97,6 +97,7 @@ import {
   weekStartOfDue,
 } from '@unicontext/task-engine';
 import { additionViaOfAuthority } from './additions.js';
+import { submissionOpening, type SubmissionOpening } from './submission-opening.js';
 import { placeOf, TRAVEL_PREDICATE, travelSubject } from './places.js';
 import {
   type ScheduleBusyHost,
@@ -167,6 +168,7 @@ import type {
   EnrollmentNote,
   CourseAssignmentItem,
   CourseContext,
+  CourseTeamsStatus,
   CourseFileItem,
   CourseFilesContext,
   CourseFolderItem,
@@ -308,6 +310,12 @@ export class ContextEngine {
     for (const list of this.refs.forEntities(entityIds).values())
       out.push(...list.map((r) => toCitation(r, this.timezone)));
     return uniqueCitations(out);
+  }
+
+  /** When the assignment starts accepting submissions, separate from its deadline (#5). */
+  submissionOpening(assignmentId: string | undefined): SubmissionOpening {
+    const a = assignmentId ? this.entities.getOfKind('assignment', assignmentId) : undefined;
+    return submissionOpening(a, this.timezone, a ? this.citationsFor([a.id]) : []);
   }
 
   courseRef(id: string | undefined): CourseRef | undefined {
@@ -1677,6 +1685,7 @@ export class ContextEngine {
         title: a.title,
         dueAt: a.dueAt,
         availableFrom: a.availableFrom,
+        opensAt: submissionOpening(a, this.timezone, this.citationsFor([a.id])),
         points: a.points,
         ...(a.description
           ? {
@@ -1835,6 +1844,7 @@ export class ContextEngine {
         authority: undefined,
         referenceOnly: this.isReferenceSource(s.id),
         state: h?.state,
+        message: h?.message,
         lastSuccessAt: h?.lastSuccessAt,
         staleAfterMs: undefined,
       };
@@ -3044,12 +3054,88 @@ export class ContextEngine {
     const view = this.courseBase(courseOfferingId);
     const attendance = this.attendanceOf(view.course.linkedIds);
     if (attendance) view.attendance = attendance;
+    const teams = this.teamsStatusOf(view.course, view.academicYear);
+    if (teams) view.teams = teams;
     const lineage = this.lineageView(view.course.id);
     if (lineage) {
       view.lineage = lineage;
       view.historicalResources = this.historicalResources(lineage);
     }
     return view;
+  }
+
+  /** Teams for one course (#6): this year's team, earlier years' teams, and whether work was read. */
+  teamsStatusOf(
+    course: CourseRef,
+    academicYear: number | undefined,
+  ): CourseTeamsStatus | undefined {
+    const isTeam = (o: CourseOffering): boolean =>
+      (o.extra as { platform?: unknown } | undefined)?.platform === 'teams';
+    const allTeams = this.entities.list('courseOffering').filter(isTeam);
+    if (allTeams.length === 0) return undefined;
+    const sourceIds = new Set(
+      allTeams.map((o) => this.entities.meta(o.id)?.sourceId).filter((x): x is string => !!x),
+    );
+    const linked = new Set(course.linkedIds);
+    const brief = (o: CourseOffering) => ({
+      id: o.id,
+      title: o.title,
+      academicYear: o.academicYear,
+    });
+    const current = allTeams.filter((o) => linked.has(o.id));
+    const key = normalizeCourseTitle(course.title);
+    const pastYears = allTeams
+      .filter(
+        (o) =>
+          !linked.has(o.id) &&
+          normalizeCourseTitle(o.title) === key &&
+          (academicYear === undefined || (o.academicYear ?? 0) < academicYear),
+      )
+      .sort((a, b) => (b.academicYear ?? 0) - (a.academicYear ?? 0));
+    const now = this.now();
+    const sources = this.coverageSources().filter((s) => sourceIds.has(s.sourceId));
+    const source = sources[0];
+    const sourceHealth = source ? coverageHealth(source, now) : 'never_synced';
+    const assignmentsFailing =
+      sourceHealth !== 'ok' &&
+      (sourceHealth !== 'partial' || /assignments/i.test(source?.message ?? ''));
+    const assignmentCount = current.length
+      ? this.entities
+          .list('assignment', { where: { courseOfferingId: current.map((o) => o.id) } })
+          .filter((a) => sourceIds.has(this.entities.meta(a.id)?.sourceId ?? '')).length
+      : 0;
+    const assignments: CourseTeamsStatus['assignments'] = !current.length
+      ? 'no_team'
+      : assignmentsFailing
+        ? 'not_read'
+        : assignmentCount > 0
+          ? 'listed'
+          : 'none_listed';
+    const status: CourseTeamsStatus['status'] = current.length
+      ? 'linked'
+      : pastYears.length
+        ? 'past_years_only'
+        : 'not_found';
+    const years = pastYears.map((o) => o.academicYear ?? '?').join('・');
+    const note =
+      status === 'linked'
+        ? assignments === 'not_read'
+          ? `今年度のチームは読めていますが、Teams の課題を取得できていません（${sourceHealth}）。課題が無いとは限りません。`
+          : assignments === 'none_listed'
+            ? '今年度のチームを読んでいます。Teams の課題は一覧に1件もありません（取得はできています）。'
+            : '今年度のチームを読んでいます。'
+        : status === 'past_years_only'
+          ? `今年度の「${course.title}」のチームが Teams の一覧にありません（${years}年度のチームだけ）。チームにまだ参加していないか、UniContext が読んだチーム一覧の取りこぼしです。今年度の投稿・資料・課題は取れていない可能性があります。`
+          : `「${course.title}」のチームは Teams の一覧にありません（Teams を使わない科目か、未参加か、一覧の取りこぼし）。`;
+    return {
+      status,
+      current: current.map(brief),
+      pastYears: pastYears.map(brief),
+      sourceHealth,
+      assignments,
+      assignmentCount,
+      note,
+    };
   }
 
   /** The academic system's attendance row of a course (any linked offering), as stated. */

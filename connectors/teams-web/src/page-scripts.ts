@@ -14,18 +14,17 @@ export function call(script: string, arg?: unknown): string {
 }
 
 const OPEN_DB = `
-  async function openDb(prefix) {
+  async function dbNames(prefix) {
     const dbs = await indexedDB.databases();
-    const names = dbs.map((d) => d.name).filter((n) => typeof n === 'string' && n.startsWith(prefix));
-    if (names.length === 0) return undefined;
-    const name = names[0];
-    const db = await new Promise((res, rej) => {
+    return dbs.map((d) => d.name).filter((n) => typeof n === 'string' && n.startsWith(prefix));
+  }
+  function openNamed(name) {
+    return new Promise((res, rej) => {
       const r = indexedDB.open(name);
       r.onsuccess = () => res(r.result);
       r.onerror = () => rej(r.error);
       r.onupgradeneeded = () => { r.transaction.abort(); rej(new Error('unexpected upgrade')); };
     });
-    return { db, name };
   }
   function getAll(db, store, query) {
     return new Promise((res, rej) => {
@@ -35,58 +34,114 @@ const OPEN_DB = `
       r.onerror = () => rej(r.error);
     });
   }
+  // One store of EVERY database with this prefix: a profile keeps databases of an earlier locale or
+  // client version next to the live one, and reading only the first may read a frozen snapshot.
+  async function readAll(prefix, store, query) {
+    const out = [];
+    for (const name of await dbNames(prefix)) {
+      let db;
+      try { db = await openNamed(name); } catch (e) { out.push({ name, rows: [], error: String((e && e.message) || e) }); continue; }
+      try { out.push({ name, rows: await getAll(db, store, query) }); }
+      catch (e) { out.push({ name, rows: [], error: String((e && e.message) || e) }); }
+      finally { db.close(); }
+    }
+    return out;
+  }
+  // Teams:<store>:react-web-client:<userId>:<tenantId>:<locale>
+  function ownerOf(name) { const p = name.split(':'); return p[3] + ':' + p[4]; }
+  function ts(v) {
+    if (typeof v === 'number') return v;
+    if (typeof v === 'string') { const n = Number(v); return Number.isFinite(n) ? n : (Date.parse(v) || 0); }
+    return 0;
+  }
+  function newestOf(rows, key) { let n = 0; for (const r of rows) { const t = ts(r && r[key]); if (t > n) n = t; } return n; }
 `;
 
 /** Is the client up: its conversation cache holds at least one team? */
 export const CLIENT_READY = `async () => {
   ${OPEN_DB}
   if (!/teams\\.(cloud\\.)?microsoft/.test(location.host)) return { ready: false, host: location.host };
-  const h = await openDb('Teams:conversation-manager:');
-  if (!h) return { ready: false, host: location.host };
-  try {
-    const rows = await getAll(h.db, 'conversations');
-    return { ready: rows.some((r) => r && r.type === 'Space'), host: location.host };
-  } finally { h.db.close(); }
+  const all = await readAll('Teams:conversation-manager:', 'conversations');
+  return { ready: all.some((d) => d.rows.some((r) => r && r.type === 'Space')), host: location.host };
 }`;
 
-/** Teams (Space rows) and channels (Topic rows) from the client's conversation cache. */
+/**
+ * Teams (Space rows) and channels (Topic rows) from the client's conversation cache: the live
+ * database (the most recent activity) merged with the other databases of the same account (a row
+ * kept from whichever copy is newer), plus what each database held (`databases`, for diagnosis;
+ * no ids or names).
+ */
 export const READ_CONVERSATIONS = `async () => {
   ${OPEN_DB}
-  const h = await openDb('Teams:conversation-manager:');
-  if (!h) return undefined;
-  try {
-    const rows = await getAll(h.db, 'conversations');
-    const parts = h.name.split(':');
-    // Teams:conversation-manager:react-web-client:<userId>:<tenantId>:<locale>
-    const userId = parts[3];
-    const tenantId = parts[4];
-    const tpKeys = ['spaceThreadTopic', 'topic', 'spaceType', 'threadType', 'description', 'groupId',
-      'tenantid', 'creator', 'createdat', 'sharepointSiteUrl', 'sharepointRootLibrary',
-      'channelDocsFolderRelativeUrl', 'isdeleted', 'topics', 'spaceId'];
-    const pick = (tp) => {
-      const o = {};
-      for (const k of tpKeys) if (tp && tp[k] !== undefined) o[k] = tp[k];
-      return o;
-    };
-    const spaces = rows.filter((r) => r && r.type === 'Space').map((r) => ({
-      id: r.id, lastMessageTimeUtc: r.lastMessageTimeUtc ?? null, threadProperties: pick(r.threadProperties),
-    }));
-    const topics = rows.filter((r) => r && r.type === 'Topic').map((r) => ({
-      id: r.id, teamId: r.teamId ?? (r.threadProperties && r.threadProperties.spaceId) ?? null,
-      lastMessageTimeUtc: r.lastMessageTimeUtc ?? null, threadProperties: pick(r.threadProperties),
-    }));
-    return { userId, tenantId, spaces, topics };
-  } finally { h.db.close(); }
+  const all = await readAll('Teams:conversation-manager:', 'conversations');
+  if (all.length === 0) return undefined;
+  const scored = all.map((d) => ({
+    d,
+    spaces: d.rows.filter((r) => r && r.type === 'Space').length,
+    newest: newestOf(d.rows, 'lastMessageTimeUtc'),
+  }));
+  scored.sort((a, b) => b.newest - a.newest || b.spaces - a.spaces);
+  const live = scored[0].d;
+  const owner = ownerOf(live.name);
+  const merged = new Map();
+  for (const { d } of scored) {
+    if (ownerOf(d.name) !== owner) continue;
+    for (const r of d.rows) {
+      if (!r || (r.type !== 'Space' && r.type !== 'Topic') || !r.id) continue;
+      const prev = merged.get(r.id);
+      if (!prev || ts(r.lastMessageTimeUtc) > ts(prev.lastMessageTimeUtc)) merged.set(r.id, r);
+    }
+  }
+  const rows = [...merged.values()];
+  const parts = live.name.split(':');
+  const userId = parts[3];
+  const tenantId = parts[4];
+  const tpKeys = ['spaceThreadTopic', 'topic', 'spaceType', 'threadType', 'description', 'groupId',
+    'tenantid', 'creator', 'createdat', 'sharepointSiteUrl', 'sharepointRootLibrary',
+    'channelDocsFolderRelativeUrl', 'isdeleted', 'topics', 'spaceId'];
+  const pick = (tp) => {
+    const o = {};
+    for (const k of tpKeys) if (tp && tp[k] !== undefined) o[k] = tp[k];
+    return o;
+  };
+  const spaces = rows.filter((r) => r.type === 'Space').map((r) => ({
+    id: r.id, lastMessageTimeUtc: r.lastMessageTimeUtc ?? null, threadProperties: pick(r.threadProperties),
+  }));
+  const topics = rows.filter((r) => r.type === 'Topic').map((r) => ({
+    id: r.id, teamId: r.teamId ?? (r.threadProperties && r.threadProperties.spaceId) ?? null,
+    lastMessageTimeUtc: r.lastMessageTimeUtc ?? null, threadProperties: pick(r.threadProperties),
+  }));
+  const databases = scored.map(({ d, spaces: n, newest }) => ({
+    live: d === live,
+    sameAccount: ownerOf(d.name) === owner,
+    locale: d.name.split(':').slice(5).join(':') || null,
+    spaces: n,
+    topics: d.rows.filter((r) => r && r.type === 'Topic').length,
+    newest: newest || null,
+    ...(d.error ? { error: d.error } : {}),
+  }));
+  return { userId, tenantId, spaces, topics, databases };
 }`;
 
 /** All cached reply chains of one channel (`replychain-manager`), messages trimmed. */
-export const READ_REPLY_CHAINS = `async (conversationId) => {
+export const READ_REPLY_CHAINS = `async (arg) => {
   ${OPEN_DB}
-  const h = await openDb('Teams:replychain-manager:');
-  if (!h) return [];
-  try {
-    const range = IDBKeyRange.bound([conversationId, ''], [conversationId, '\\uffff']);
-    const rows = await getAll(h.db, 'replychains', range);
+  const conversationId = typeof arg === 'string' ? arg : arg.conversationId;
+  const owner = typeof arg === 'string' ? undefined : arg.owner;
+  const range = IDBKeyRange.bound([conversationId, ''], [conversationId, '\\uffff']);
+  // Every database of the account (see readAll); a chain is kept from the copy delivered last.
+  const all = await readAll('Teams:replychain-manager:', 'replychains', range);
+  const byChain = new Map();
+  for (const d of all) {
+    if (owner && ownerOf(d.name) !== owner) continue;
+    for (const rc of d.rows) {
+      const key = String(rc.replyChainId);
+      const prev = byChain.get(key);
+      if (!prev || ts(rc.latestDeliveryTime) > ts(prev.latestDeliveryTime)) byChain.set(key, rc);
+    }
+  }
+  {
+    const rows = [...byChain.values()];
     const msgKeys = ['id', 'parentMessageId', 'version', 'type', 'messageType', 'contentType',
       'originalArrivalTime', 'imDisplayName', 'creator', 'content', 'isSentByCurrentUser'];
     const propKeys = ['subject', 'title', 'importance', 'mentions', 'files', 'links', 'edittime',
@@ -103,7 +158,7 @@ export const READ_REPLY_CHAINS = `async (conversationId) => {
         return o;
       }),
     }));
-  } finally { h.db.close(); }
+  }
 }`;
 
 /** In-app navigation to a documented deep-link path (no page reload). */
@@ -223,4 +278,40 @@ export const DOWNLOAD_CLOSE = `async (arg) => {
     try { await d.reader.cancel(); } catch (e) { /* ignore */ }
   }
   return true;
+}`;
+
+/**
+ * A Sway page's content (open_link #8), read inside the signed-in Sway page: the same-origin POST
+ * the page itself makes (`/s/<id>/get`, countView=false), with the settings the page holds. Only
+ * the render model, title and audience go back to Node — no cookie, token or header value.
+ */
+export const SWAY_READ = `async () => {
+  const common = window.CommonSettings;
+  const story = window.StoryPageSettings;
+  if (!common || !story || !story.StoryId)
+    return { status: common && common.UserStatus === 'UNAUTHENTICATED' ? 'authRequired' : 'failed',
+      reason: 'Sway のページに内容の場所がありません（権限がないか、ページの形が変わった可能性）' };
+  const version = String(story.ClientVersion || common.ClientVersion || '');
+  const headers = {
+    'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+    'X-StoryId': story.StoryId,
+    'X-LookupId': story.LookupId,
+    'X-WebClientVersion': version,
+  };
+  if (common.UserSessionId) headers['X-UserSessionId'] = common.UserSessionId;
+  if (common.AnonUserId) headers['anonuserid'] = common.AnonUserId;
+  if (common.Canary) headers['X-Key'] = common.Canary;
+  const res = await fetch('/s/' + encodeURIComponent(story.LookupId) + '/get?currentClientVersion=' + encodeURIComponent(version), {
+    method: 'POST', credentials: 'same-origin', headers,
+    body: 'clientDevice=Desktop&width=1280&height=720&isAccessibleMode=&inEmbedHostMode=&returnPerformanceDetails=false&viewOptionOverrides={}&isEmbedded=false&countView=false',
+  });
+  if (res.status === 401) return { status: 'authRequired', reason: 'Sway がサインインを求めました' };
+  if (res.status === 403) return { status: 'forbidden', reason: 'この Sway を見る権限がありません' };
+  if (!res.ok) return { status: 'failed', reason: 'Sway の内容の取得が HTTP ' + res.status + ' で失敗しました' };
+  let body;
+  try { body = await res.json(); } catch (e) { return { status: 'failed', reason: 'Sway の内容を JSON として読めませんでした' }; }
+  const out = { status: 'ok', url: location.href, lookupId: story.LookupId, story: body };
+  if (story.PageTitle) out.title = story.PageTitle;
+  if (story.StoryAudience) out.audience = story.StoryAudience;
+  return out;
 }`;
