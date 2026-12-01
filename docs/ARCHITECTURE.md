@@ -138,7 +138,7 @@ settings>, authorityRules?, privacy: {studentIdPattern?}}`. A term is `{id, name
 regular class), exams?: {start, end} (定期試験 incl. 予備日), parts?: [{half: 前半|後半, name (後期前半),
 start, end, weekdays?: {"1".."5": {start, end}}}]}` — the half-terms (about 8 class weeks each);
   `weekdays` holds each timetable weekday's own first/last class day of the half, because holidays
-  shift the boundary per weekday (Shizuoka: from the 行事予定表 class counters, 第1–8回 = 前半).
+  shift the boundary per weekday (Shizuoka: from the 行事予定表 class counters, 第1–7回 = 前半, 第8回〜 = 後半).
   `noClassDays: [{date, note, campus?,
 faculty?, fromPeriod?}]` are weekdays without regular classes (holidays, 大学祭, 補講日 …; `campus` /
   `faculty` limit them to students whose config names that campus/faculty, `fromPeriod` makes them

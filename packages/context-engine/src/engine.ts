@@ -588,7 +588,7 @@ export class ContextEngine {
       ...(half ? { part: half.label } : {}),
       ...(labels.size > 1
         ? {
-            partNote: `この週は${[...labels].sort((a, b) => Number(b?.endsWith('前半')) - Number(a?.endsWith('前半'))).join('と')}の切り替わり: 前半と後半の境目は曜日ごとに違う（第8回までが前半、第9回からが後半）。各授業のtermPartを参照`,
+            partNote: `この週は${[...labels].sort((a, b) => Number(b?.endsWith('前半')) - Number(a?.endsWith('前半'))).join('と')}の切り替わり: 前半と後半の境目は曜日ごとに違う（第7回までが前半、第8回からが後半）。各授業のtermPartを参照`,
           }
         : {}),
     };

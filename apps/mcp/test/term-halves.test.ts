@@ -326,11 +326,21 @@ describe('前半 / 後半 in the MCP views', () => {
   });
 
   it('get_week in the switch-over week says the boundary depends on the weekday', async () => {
-    clock.set('2026-11-30T00:30:00.000Z'); // Mon 11/30 is 月8 (前半), Fri 12/4 is 金9 (後半)
+    // Tue 11/24 is 火7 (前半), 11/25(水) follows Monday as 月7 (前半), Fri 11/27 is 金8 (後半).
+    clock.set('2026-11-24T00:30:00.000Z');
     const w = await callJson<WeekOut>(await connect('local'), 'get_week');
     expect(w.term?.part).toBe('後期前半');
     expect(w.term?.partNote).toMatch(/後期前半と後期後半の切り替わり/);
-    expect(titlesOn(w, '2026-11-30')).toEqual([]);
+    expect(w.term?.partNote).toMatch(/第8回からが後半/);
+    expect(titlesOn(w, '2026-11-25')).not.toContain('サイバーフィジカルシステム基礎');
+  });
+
+  it('get_week from 第8回 (12/1 = 火8): the whole week is 後期後半 and the 後半-only course meets on 月8', async () => {
+    clock.set('2026-12-01T03:00:00.000Z');
+    const w = await callJson<WeekOut>(await connect('local'), 'get_week');
+    expect(w.term?.part).toBe('後期後半');
+    expect(w.term?.partNote).toBeUndefined();
+    expect(titlesOn(w, '2026-11-30')).toEqual(['サイバーフィジカルシステム基礎']);
   });
 
   it('get_today carries the current half', async () => {
@@ -348,7 +358,7 @@ describe('前半 / 後半 in the MCP views', () => {
     const course = uc.context.course(cps);
     expect(course.termPart).toBe('後期後半');
     expect(course.termPartCitations?.[0]?.label).toMatch(/シラバス/);
-    expect(course.upcomingClasses[0]?.date).toBe('2026-12-07');
+    expect(course.upcomingClasses[0]?.date).toBe('2026-11-30');
     const db = uc.context.course(dbs);
     expect(db.termPart).toBe('後期（前半・後半）');
     expect(db.termPartCitations?.[0]?.label).toMatch(/学務情報システム/);

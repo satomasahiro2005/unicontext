@@ -112,7 +112,7 @@ export interface CurrentHalf {
   half: TermHalf;
   /** e.g. 後期前半 (the profile's name for the half). */
   label: string;
-  /** In the switch-over weeks the half depends on the weekday (第8回 / 第9回 differ by weekday). */
+  /** In the switch-over weeks the half depends on the weekday (第7回 / 第8回 differ by weekday). */
   switchover: boolean;
 }
 

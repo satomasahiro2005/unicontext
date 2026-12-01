@@ -58,39 +58,43 @@ describe('Shizuoka 2026 halves (行事予定表 class counters)', () => {
 
   it('places each class day in its half per weekday', () => {
     expect(termHalfOf(autumn, '2026-10-05')).toBe('前半'); // 月1
-    expect(termHalfOf(autumn, '2026-11-19')).toBe('前半'); // 木8
-    expect(termHalfOf(autumn, '2026-11-26')).toBe('後半'); // 木9
-    expect(termHalfOf(autumn, '2026-11-27')).toBe('前半'); // 金8
-    expect(termHalfOf(autumn, '2026-11-30')).toBe('前半'); // 月8
-    expect(termHalfOf(autumn, '2026-12-02')).toBe('前半'); // 水8
-    expect(termHalfOf(autumn, '2026-12-04')).toBe('後半'); // 金9
+    expect(termHalfOf(autumn, '2026-11-12')).toBe('前半'); // 木7
+    expect(termHalfOf(autumn, '2026-11-19')).toBe('後半'); // 木8
+    expect(termHalfOf(autumn, '2026-11-20')).toBe('前半'); // 金7
+    expect(termHalfOf(autumn, '2026-11-24')).toBe('前半'); // 火7
+    expect(termHalfOf(autumn, '2026-11-27')).toBe('後半'); // 金8
+    expect(termHalfOf(autumn, '2026-11-30')).toBe('後半'); // 月8
+    expect(termHalfOf(autumn, '2026-12-01')).toBe('後半'); // 火8
+    expect(termHalfOf(autumn, '2026-12-02')).toBe('後半'); // 水8
     expect(termHalfOf(autumn, '2026-12-07')).toBe('後半'); // 月9
     // 11/25(水) follows the Monday timetable (月曜授業): Monday's 7th class, 前半.
     expect(termHalfOf(autumn, '2026-11-25', 1)).toBe('前半');
     // Weekends follow the neighbouring weekday (Sat → Fri before, Sun → Mon after).
-    expect(termHalfOf(autumn, '2026-11-28')).toBe('前半');
-    expect(termHalfOf(autumn, '2026-12-05')).toBe('後半');
-    expect(termHalfOf(autumn, '2026-12-06')).toBe('後半');
+    expect(termHalfOf(autumn, '2026-11-21')).toBe('前半');
+    expect(termHalfOf(autumn, '2026-11-28')).toBe('後半');
+    expect(termHalfOf(autumn, '2026-11-29')).toBe('後半');
     expect(termHalfOf(autumn, '2027-03-01')).toBeUndefined(); // spring break
-    expect(termHalfOf(spring, '2026-06-05')).toBe('前半'); // 金8
-    expect(termHalfOf(spring, '2026-06-08')).toBe('前半'); // 月8
-    expect(termHalfOf(spring, '2026-06-12')).toBe('後半'); // 金9
+    expect(termHalfOf(spring, '2026-05-29')).toBe('前半'); // 金7
+    expect(termHalfOf(spring, '2026-06-01')).toBe('前半'); // 月7
+    expect(termHalfOf(spring, '2026-06-05')).toBe('後半'); // 金8
+    expect(termHalfOf(spring, '2026-06-10')).toBe('後半'); // 水8 (モデリング 前期後半 第1回)
     // 7/17(金) is 月曜授業: Monday's 14th class.
     expect(termHalfOf(spring, '2026-07-17', 1)).toBe('後半');
   });
 
   it('switch-over weeks and windows', () => {
-    expect(inHalfSwitchover(autumn, '2026-11-19')).toBe(false);
-    expect(inHalfSwitchover(autumn, '2026-11-30')).toBe(true);
-    expect(halvesWindow(autumn, ['後半'])).toEqual({ start: '2026-11-26', end: '2027-02-05' });
-    expect(halvesWindow(autumn, ['前半'])).toEqual({ start: '2026-10-01', end: '2026-12-02' });
+    expect(inHalfSwitchover(autumn, '2026-11-12')).toBe(false);
+    expect(inHalfSwitchover(autumn, '2026-11-19')).toBe(true);
+    expect(inHalfSwitchover(autumn, '2026-11-30')).toBe(false);
+    expect(halvesWindow(autumn, ['後半'])).toEqual({ start: '2026-11-19', end: '2027-02-05' });
+    expect(halvesWindow(autumn, ['前半'])).toEqual({ start: '2026-10-01', end: '2026-11-25' });
     expect(halvesWindow(autumn, ['前半', '後半'])).toEqual({
       start: '2026-10-01',
       end: '2027-02-05',
     });
   });
 
-  // The profile's per-weekday boundaries must equal the 1st, 8th and 9th class day of each weekday
+  // The profile's per-weekday boundaries must equal the 1st, 7th and 8th class day of each weekday
   // counted with the same calendar (holidays, 振替, campus closures). Either campus gives the same
   // dates: 10/30 is closed only in 静岡, 11/6 only in 浜松.
   for (const campus of ['浜松', '静岡']) {
@@ -108,8 +112,8 @@ describe('Shizuoka 2026 halves (行事予定表 class counters)', () => {
           }
           const key = String(weekday);
           expect(first?.weekdays?.[key]?.start, `${t.id} ${weekday} 第1回`).toBe(days[0]);
-          expect(first?.weekdays?.[key]?.end, `${t.id} ${weekday} 第8回`).toBe(days[7]);
-          expect(second?.weekdays?.[key]?.start, `${t.id} ${weekday} 第9回`).toBe(days[8]);
+          expect(first?.weekdays?.[key]?.end, `${t.id} ${weekday} 第7回`).toBe(days[6]);
+          expect(second?.weekdays?.[key]?.start, `${t.id} ${weekday} 第8回`).toBe(days[7]);
         }
       }
     });
