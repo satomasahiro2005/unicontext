@@ -463,6 +463,19 @@ export class PlaywrightTeamsClient implements TeamsWebClient {
     }
     await this.dismissDialogs(this.page);
     await this.clickThrough(this.page, button, 15_000);
+    await this.sleep(5000);
+    // The app may ask for a one-time permission that needs an interactive sign-in (seen from
+    // 2026-11-07: 「あと少しで完了です。追加のアクセス許可が必要です」, then 「もう一度サインインする
+    // 必要があります」). A human has to do it; say so instead of reading an empty list.
+    const blocked = (await this.page
+      .evaluate(
+        `(() => { const t = document.body ? document.body.innerText : ''; return /追加のアクセス許可が必要|additional permissions? (are )?(needed|required)|もう一度サインインする必要|need to sign in again/i.test(t); })()`,
+      )
+      .catch(() => false)) as boolean;
+    if (blocked)
+      throw new ConnectorError(
+        'Teams の「課題」アプリが追加のアクセス許可（サインインし直し）を求めています。PC で `unicontext login teams-web` を実行し、Teams の「課題」を開いて「続行」→サインインを済ませてください / the Assignments app needs a one-time permission with an interactive sign-in',
+      );
     let frame: PwFrame | undefined;
     for (let i = 0; i < 40 && !(frame && this.work.length > 0); i++) {
       frame ??= this.assignmentsFrame();
