@@ -29,6 +29,8 @@ export {
   extractContent,
   extractPptx,
   htmlToText,
+  HTML_EXTENSIONS,
+  TEXT_EXTENSIONS,
   mimeTypeFor,
   pptxSlidePaths,
   relTargets,

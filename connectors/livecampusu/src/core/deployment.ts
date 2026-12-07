@@ -38,6 +38,9 @@ export const LcuScreensSchema = z.object({
   noticeList: screenId,
   noticeDetail: screenId,
   assignmentList: screenId,
+  /** 授業参考情報一覧 and its board detail. */
+  referenceList: screenId.optional(),
+  referenceBoard: screenId.optional(),
   /** 課題・アンケート詳細: a row of the list that is closed opens here (read-only screen). */
   assignmentDetail: screenId.optional(),
   /**
@@ -70,6 +73,11 @@ export const LcuActionsSchema = z.object({
   assignmentSearch: relPath,
   /** Row transition of the assignment list to its detail / submission screen (read-only use). */
   assignmentRowSelect: relPath.optional(),
+  referenceInit: relPath.optional(),
+  referenceSelectSubject: relPath.optional(),
+  referenceSelectBoard: relPath.optional(),
+  referenceSelectQuestion: relPath.optional(),
+  referenceShowAllComments: relPath.optional(),
   /** 出欠状況一覧 search (per year/semester); without it only the default (current) semester is read. */
   attendanceSearch: relPath.optional(),
   gradesFromDashboard: relPath,

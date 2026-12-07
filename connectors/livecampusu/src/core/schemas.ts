@@ -17,6 +17,7 @@ export const RAW_TYPES = {
   grade: 'lcu.grade',
   /** 単位修得情報: graduation requirement status (one item per requirement type). */
   creditRequirements: 'lcu.creditRequirements',
+  reference: 'lcu.reference',
 } as const;
 export type LcuRawType = (typeof RAW_TYPES)[keyof typeof RAW_TYPES];
 export const ALL_RAW_TYPES: LcuRawType[] = Object.values(RAW_TYPES);
@@ -140,6 +141,50 @@ export const CoursePayloadSchema = z.object({
   source: sourceSchema,
 });
 export type CoursePayload = z.infer<typeof CoursePayloadSchema>;
+
+const referenceFile = z.object({ name: str, size: z.number().optional() });
+export const ReferencePayloadSchema = z.object({
+  offeringKey: str,
+  year: z.number(),
+  semester: str,
+  classSubject: str,
+  boards: z.array(
+    z.object({
+      title: str,
+      body: str,
+      updated: str,
+      commentCount: z.number(),
+      links: z.array(str),
+      attachments: z.array(referenceFile),
+      attachmentsComplete: z.boolean(),
+      comments: z.array(
+        z.object({
+          key: str,
+          author: str,
+          posted: str,
+          body: str,
+          attachments: z.array(referenceFile),
+        }),
+      ),
+    }),
+  ),
+  folders: z.array(
+    z.object({ name: str, files: z.array(referenceFile), filesComplete: z.boolean() }),
+  ),
+  links: z.array(z.object({ title: str, url: str })),
+  faqs: z.array(z.object({ question: str, answer: str })),
+  personalQuestions: z.array(
+    z.object({
+      title: str,
+      status: str,
+      updated: str,
+      question: str,
+      answer: str,
+    }),
+  ),
+  source: sourceSchema,
+});
+export type ReferencePayload = z.infer<typeof ReferencePayloadSchema>;
 
 const contextSchema = z.object({ offeringKey: str.optional(), offeringTitle: str.optional() });
 
@@ -364,4 +409,5 @@ export const PAYLOAD_SCHEMAS: Record<LcuRawType, z.ZodType> = {
   'lcu.attendance': AttendancePayloadSchema,
   'lcu.grade': GradePayloadSchema,
   'lcu.creditRequirements': CreditRequirementsPayloadSchema,
+  'lcu.reference': ReferencePayloadSchema,
 };

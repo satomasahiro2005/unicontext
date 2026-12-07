@@ -37,6 +37,7 @@
     "@unicontext/context-engine": "workspace:*",
     "@unicontext/core": "workspace:*",
     "@unicontext/database": "workspace:*",
+    "@unicontext/mapping": "workspace:*",
     "@unicontext/provenance": "workspace:*",
     "@unicontext/search": "workspace:*",
     "@unicontext/sync-engine": "workspace:*",

@@ -147,7 +147,7 @@ The first sync is what talks to Ed; a rejected token shows up there as `auth_req
 
 ## Lessons and deadlines
 
-Ed lessons that are work to hand in (title with 課題 / レポート / 宿題 / 提出 / テスト / quiz /
+Ed lessons that are work to hand in (title with 課題 / レポート / 宿題 / 提出 /
 assignment / homework / report, or an Ed due date) become **assignments** whose submission system
 is Ed (authority `submission-system`): link `https://edstem.org/<region>/courses/<course>/lessons/<lesson>`.
 
@@ -165,6 +165,8 @@ is Ed (authority `submission-system`): link `https://edstem.org/<region>/courses
   not_submitted (authority `submission-system`, so the task engine treats it like a submission
   system's status).
 - Lecture material lessons (「当日の講義資料」) are not assignments.
+- Undated quizzes and tests remain searchable lesson/question documents under their course. They
+  are not presented as submission tasks solely because their title says クイズ or テスト.
 
 ## Lesson content: search and get_assignment
 
@@ -182,6 +184,11 @@ text), lecture PDFs are `pdf` slides (`fileUrl`).
   (get_course files), authority `lms`, and cite the Ed lesson or slide URL
   (`https://edstem.org/<region>/courses/<c>/lessons/<l>/slides/<s>`). `search "小レポート1 質問2"`
   finds the question; its `document:…` id opens the whole assignment in `get_assignment`.
+- Custom Ed questions store the full prompt and response controls in the upstream server's
+  `template` field; `content` may contain only a short heading. The Ed MCP server must expose
+  `template` from `list_slide_questions`. UniContext renders paragraphs, code, choice options,
+  number/text fields, and records `extra.contentStatus` (`full`, `partial`, `missing`) and
+  `extra.inputFields`. A `partial` result signals an older Ed MCP build that omits the template.
 - `get_assignment` (MCP): `assignment:…` / `task:…` (get_assignments now returns `assignmentId`)
   or the `document:…` of an Ed lesson. It re-reads the lesson from Ed on request (`details` rule:
   `get_lesson`, `list_slide_questions`, `list_slide_responses`, `list_lesson_files`; waits up to

@@ -138,6 +138,7 @@ export interface LoggedRequest {
 
 export interface FakeLcuOptions {
   clock: ManualClock;
+  referenceExample?: boolean;
   /** Invalidate the FIRST session (S1) after this many requests in it. */
   expireAfterRequests?: number;
   /** Notice rows (by _index) the list shows as already READ. */
@@ -172,6 +173,7 @@ export class FakeLcuServer {
   readRows: Set<number>;
   openedRows: number[] = [];
   timetableSemester = '1';
+  referenceSubject = '';
   examSemester = '1';
   attendanceSemester = '2';
   /** Simulate a semester switch that does not take effect (the page keeps showing 前期). */
@@ -382,11 +384,17 @@ ${body}</body></html>`;
     }
 
     // The detail screen's file link (X-CSRF-TOKEN in the query).
-    const download = /^fileUpload\/download\/(fi02|reg02|submit)\/TMP(\d+)\/?$/.exec(rel);
+    const download =
+      /^fileUpload\/download\/(fi02|reg02|submit|SC_12001B00_01_SHARE0)\/TMP(\d+)\/?$/.exec(rel);
     if (method === 'GET' && download) {
       if (url.searchParams.get('X-CSRF-TOKEN') !== this.csrf)
         return new Response('', { status: 403 });
-      const files = download[1] === 'fi02' ? this.attachments : this.assignmentReferences;
+      const files =
+        download[1] === 'SC_12001B00_01_SHARE0'
+          ? [{ name: '演習資料.txt', size: 42 }]
+          : download[1] === 'fi02'
+            ? this.attachments
+            : this.assignmentReferences;
       const a = files[Number(download[2])];
       if (!a || a.deleted) return new Response('', { status: 404 });
       return new Response(`bytes of ${a.name}`, {
@@ -406,6 +414,40 @@ ${body}</body></html>`;
         );
       case 'GET SC_01002B00_00/importantNotice':
         return this.json(this.importantNotice);
+      case 'POST SC_12001B00_01/initFromHome':
+        this.referenceSubject = '';
+        return this.redirect('SC_12001B00_01');
+      case 'POST SC_12001B00_01/selectSubject':
+        this.referenceSubject = form?.get('subjectInfomationSearch.classSubject') ?? '';
+        return this.redirect('SC_12001B00_01');
+      case 'GET SC_12001B00_01':
+        return this.html(
+          this.options.referenceExample && this.referenceSubject === '77351100_61'
+            ? '<main><h2 class="c-heading-h1">授業参考情報一覧</h2><table id="BoardInfoListTable"><tbody><tr _index="0"><td>演習のお知らせ</td><td>1</td><td>2026/10/01 10:00</td></tr></tbody></table><table id="TeachingPersonalQuestionTable"><tbody></tbody></table><div class="c-box-shadow"><h2 class="c-heading-h3">共有ファイル</h2><li class="c-bulletin-board-item"><label id="shareFile_0">配布資料</label><script>fileUpload/load/SC_12001B00_01_SHARE0</script></li></div></main>'
+            : '<main><h2 class="c-heading-h1">授業参考情報一覧</h2><table id="BoardInfoListTable"><tbody></tbody></table><table id="TeachingPersonalQuestionTable"><tbody></tbody></table></main>',
+          '授業参考情報一覧',
+        );
+      case 'POST SC_12001B00_01/selectBoard':
+        return this.referenceSubject === '77351100_61' && form?.get('rowIndex') === '0'
+          ? this.redirect('SC_19003B00_02')
+          : this.errorPage();
+      case 'GET SC_19003B00_02':
+        return this.html(
+          '<main><h2 class="c-heading-h1">掲示板コメント一覧</h2><h2 class="c-heading-h3">演習のお知らせ</h2><table class="c-table-non-line"><tr><td>参考資料</td><td></td></tr><tr><td><div class="c-form-box">演習の締切は10月10日です。</div></td></tr></table><li class="c-bulletin-board-item"><p class="c-bulletin-board-name">1. 教員</p><p class="c-bulletin-board-date">2026年10月01日 11時00分</p><div class="c-bulletin-board-text">資料を確認してください。</div></li></main>',
+          '掲示板コメント一覧',
+        );
+      case 'POST fileUpload/load/SC_12001B00_01_SHARE0':
+        return this.json({
+          prefix: 'SC_12001B00_01_SHARE0',
+          temporaryFileList: [
+            {
+              temporaryId: 'TMP0',
+              physicalFileName: '演習資料.txt',
+              fileSize: 42,
+              fileStatusType: 'STAY',
+            },
+          ],
+        });
       case 'GET SC_01002B00_01/submissionInformation':
         return this.json(this.submissionInformation);
       case 'GET SC_01002B00_01/warningNoticeInformation':

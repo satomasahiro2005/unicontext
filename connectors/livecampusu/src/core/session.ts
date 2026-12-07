@@ -21,6 +21,7 @@ import {
 } from './html.js';
 import { assignmentReferenceLoadPath } from './parsers/assignments.js';
 import { noticeAttachmentLoadPath, noticeRowKey, parseNoticeList } from './parsers/notices.js';
+import { parseReferenceList } from './parsers/references.js';
 import { assertRequestAllowed, type PolicyGrant } from './policy.js';
 
 /** The session is gone (login screen, error screen, CSRF failure, idle timeout, IdP redirect). */
@@ -456,14 +457,138 @@ export class LcuSession {
     );
   }
 
+  /** Read the selected course's reference board, files, FAQ and links. */
+  openReferenceList(): Promise<LcuPage> {
+    const path = this.d.actions.referenceInit;
+    if (!path) throw new PolicyViolationError('No reference list action configured');
+    return this.post(path);
+  }
+
+  selectReferenceCourse(year: number, semester: string, classSubject: string): Promise<LcuPage> {
+    const path = this.d.actions.referenceSelectSubject;
+    if (!path || !this.d.screens.referenceList)
+      throw new PolicyViolationError('No reference course action configured');
+    this.check('POST', path);
+    return this.run('op', async () => {
+      if (this.current?.screenId !== this.d.screens.referenceList)
+        throw new PolicyViolationError('Reference course selection requires the reference list');
+      return this.pageRequest('POST', path, {
+        form: [
+          ['subjectInfomationSearch.staffCode', ''],
+          ['subjectInfomationSearch.startYear', String(year)],
+          ['subjectInfomationSearch.startSemester', semester],
+          ['subjectInfomationSearch.classSubject', classSubject],
+          ['selfListRowIndex', ''],
+        ],
+      });
+    });
+  }
+
+  openReferenceBoard(rowIndex: number): Promise<LcuPage> {
+    const path = this.d.actions.referenceSelectBoard;
+    if (!path || !this.d.screens.referenceList || !this.d.screens.referenceBoard)
+      throw new PolicyViolationError('No reference board action configured');
+    this.check('POST', path);
+    return this.run('op', async () => {
+      const page = this.current;
+      if (
+        !page ||
+        page.screenId !== this.d.screens.referenceList ||
+        !parseReferenceList(page.html)?.boards.some((row) => row.rowIndex === rowIndex)
+      )
+        throw new PolicyViolationError('Board row is not on the current reference list');
+      const detail = await this.pageRequest('POST', path, {
+        form: [
+          ['rowIndex', String(rowIndex)],
+          ['viewRowIndexArray', ''],
+        ],
+      });
+      if (detail.screenId !== this.d.screens.referenceBoard)
+        throw new ConnectorError('The reference board did not open');
+      return detail;
+    });
+  }
+
+  openPersonalQuestion(rowIndex: number): Promise<LcuPage> {
+    const path = this.d.actions.referenceSelectQuestion;
+    if (!path || !this.d.screens.referenceList)
+      throw new PolicyViolationError('No personal question action configured');
+    this.check('POST', path);
+    return this.run('op', async () => {
+      const page = this.current;
+      if (
+        !page ||
+        page.screenId !== this.d.screens.referenceList ||
+        !parseReferenceList(page.html)?.questions.some((row) => row.rowIndex === rowIndex)
+      )
+        throw new PolicyViolationError(
+          'Personal question row is not on the current reference list',
+        );
+      return this.pageRequest('POST', path, {
+        form: [
+          ['rowIndex', String(rowIndex)],
+          ['viewRowIndexArray', ''],
+        ],
+      });
+    });
+  }
+
+  showAllReferenceComments(): Promise<LcuPage> {
+    const path = this.d.actions.referenceShowAllComments;
+    if (!path || !this.d.screens.referenceBoard)
+      throw new PolicyViolationError('No reference comment action configured');
+    this.check('POST', path);
+    return this.run('op', async () => {
+      if (this.current?.screenId !== this.d.screens.referenceBoard)
+        throw new PolicyViolationError('All comments require an open board');
+      return this.pageRequest('POST', path, { form: [] });
+    });
+  }
+
+  /** Only file widgets actually present on the current reference screen may be loaded. */
+  loadReferenceFiles(path: string): Promise<unknown> {
+    return this.run('op', async () => {
+      this.assertReferenceWidget(path);
+      this.check('POST', path, 'reference-attachments');
+      return this.jsonRequest('POST', path, undefined, { grant: 'reference-attachments' });
+    });
+  }
+
+  downloadReferenceFile(
+    path: string,
+    name: string,
+    maxBytes: number,
+  ): Promise<{ bytes: Uint8Array; contentType?: string } | undefined> {
+    return this.run('op', async () => {
+      this.assertReferenceWidget(path);
+      return this.downloadListedFile(path, name, maxBytes, 'reference');
+    });
+  }
+
+  private assertReferenceWidget(path: string): void {
+    const page = this.current;
+    if (
+      !page ||
+      ![this.d.screens.referenceList, this.d.screens.referenceBoard].includes(page.screenId) ||
+      !page.html.includes(`fileUpload/load/${path.split('/').at(-1)}`) ||
+      !/^fileUpload\/load\/SC_[A-Za-z0-9_]+$/.test(path)
+    )
+      throw new PolicyViolationError('Reference file widget is not on the current screen');
+  }
+
   /** A file of a `fileUpload/load` list, fetched like the screen's own file link (inside run()). */
   private async downloadListedFile(
     listPath: string,
     name: string,
     maxBytes: number,
-    of: 'notice' | 'assignment',
+    of: 'notice' | 'assignment' | 'reference',
   ): Promise<{ bytes: Uint8Array; contentType?: string } | undefined> {
-    const listGrant = of === 'notice' ? 'notice-attachments' : 'assignment-attachments';
+    const listGrant =
+      of === 'notice'
+        ? 'notice-attachments'
+        : of === 'assignment'
+          ? 'assignment-attachments'
+          : 'reference-attachments';
     this.check('POST', listPath, listGrant);
     const json = (await this.jsonRequest('POST', listPath, undefined, {
       grant: listGrant,
@@ -492,7 +617,12 @@ export class LcuSession {
     const path = `fileUpload/download/${encodeURIComponent(prefix)}/${encodeURIComponent(id)}/?X-CSRF-TOKEN=${encodeURIComponent(this.tokens.csrf)}`;
     const { res, url } = await this.fetchFollow('GET', path, {
       headers: { accept: '*/*' },
-      grant: of === 'notice' ? 'notice-attachment-download' : 'assignment-attachment-download',
+      grant:
+        of === 'notice'
+          ? 'notice-attachment-download'
+          : of === 'assignment'
+            ? 'assignment-attachment-download'
+            : 'reference-attachment-download',
     });
     const type = res.headers.get('content-type') ?? '';
     if (/text\/html/i.test(type)) {

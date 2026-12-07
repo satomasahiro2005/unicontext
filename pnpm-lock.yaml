@@ -184,6 +184,9 @@ importers:
       '@unicontext/database':
         specifier: workspace:*
         version: link:../../packages/database
+      '@unicontext/mapping':
+        specifier: workspace:*
+        version: link:../../packages/mapping
       '@unicontext/provenance':
         specifier: workspace:*
         version: link:../../packages/provenance
@@ -305,6 +308,9 @@ importers:
       '@unicontext/identity':
         specifier: workspace:*
         version: link:../../packages/identity
+      cheerio:
+        specifier: ^1.2.0
+        version: 1.2.0
       chokidar:
         specifier: ^5.0.0
         version: 5.0.0
@@ -662,6 +668,9 @@ importers:
       '@unicontext/core':
         specifier: workspace:*
         version: link:../core
+      cheerio:
+        specifier: ^1.2.0
+        version: 1.2.0
       jsonata:
         specifier: ^2.2.2
         version: 2.2.2

@@ -364,15 +364,15 @@ describe('verify_submission (Ed lesson partly done, #4)', () => {
       expect(out.data.submission).toMatchObject({
         status: 'not_submitted',
         sourceStatus: 'attempted',
-        answeredQuestions: { answered: 1, total: 2 },
+        answeredQuestions: { answered: 1, total: 3 },
       });
       expect(out.data.slides).toEqual([
         expect.objectContaining({ title: '前半', answered: 1, questions: 1 }),
-        expect.objectContaining({ title: '後半', answered: 0, questions: 1 }),
+        expect.objectContaining({ title: '後半', answered: 0, questions: 2 }),
       ]);
       const limits = out.data.limits.join(' ');
       expect(limits).toMatch(/「前半」の設問にはすべて回答が保存されています/);
-      expect(limits).toMatch(/「後半」（0\/1問）が終わっていない/);
+      expect(limits).toMatch(/「後半」（0\/2問）が終わっていない/);
     } finally {
       lesson.status = was;
     }

@@ -23,6 +23,7 @@
     "@unicontext/connector-sdk": "workspace:*",
     "@unicontext/core": "workspace:*",
     "@unicontext/identity": "workspace:*",
+    "cheerio": "^1.2.0",
     "chokidar": "^5.0.0",
     "exifr": "^7.1.3",
     "image-size": "^2.0.4",

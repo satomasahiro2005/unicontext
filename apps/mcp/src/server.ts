@@ -445,15 +445,29 @@ function errorResult(
   ropts: { extraValuePatterns?: RegExp[] } = {},
 ): CallToolResult {
   let message: string;
-  if (isUniContextError(e)) message = `${e.code}: ${e.message}`;
-  else if (e instanceof z.ZodError)
+  let code = 'internal';
+  if (isUniContextError(e)) {
+    code = e.code;
+    message = `${e.code}: ${e.message}`;
+  } else if (e instanceof z.ZodError) {
+    code = 'validation';
     message = `validation: ${e.issues.map((i) => `${i.path.join('.') || 'input'}: ${i.message}`).join('; ')}`;
-  else {
+  } else {
     logger.error('mcp tool failed', { tool, error: errorMessage(e) });
     message = `internal: ${errorMessage(e)}`;
   }
   // Error text goes to the AI client: never let a token/cookie/student id inside it through (§60).
-  return { isError: true, content: [{ type: 'text', text: redact(message, ropts) as string }] };
+  const safeMessage = redact(message, ropts) as string;
+  return {
+    isError: true,
+    content: [{ type: 'text', text: safeMessage }],
+    structuredContent: {
+      data: { error: { code, message: safeMessage, tool } },
+      citations: [],
+      conflicts: [],
+      answerHint: '',
+    },
+  };
 }
 
 function redactionOptions(uc: UniContext): { extraValuePatterns?: RegExp[] } {
@@ -981,14 +995,16 @@ export function createMcpServer(deps: McpDeps): McpServer {
     {
       title: '課題の中身',
       description:
-        "課題1件の中身を、解くのに要るところまで返す: 締切・提出受付の開始（opensAt）・状態・出典・本文（assignment.description）に加え、学務情報システムの課題なら参考資料（files[]、id を get_document / download_course_file に渡すと中身が読める）と本文を読めたか（content.status: fetched / empty=本文なし / notFetched=未取得）、Ed Lessons の課題なら全スライドを順に（本文、クイズの各設問=質問1・質問2…の本文と選択肢、添付ファイルの名前とリンク、本人が Ed に保存済みの回答）。id は get_assignments の assignmentId / taskId、get_course の assignment:… の id、または search で見つけた Ed の設問・スライドの document:… の id。既定で Ed から読み直す（読み取りのみ。回答の保存・提出・既読化はしない）。正解・解説は返さない。 / One assignment with what it takes to work on it: deadline, status, sources and, for an Ed lesson, every slide in order with its text, each quiz question (質問1, 質問2, ...) with prompt and choices, file names and links, and the student's own saved answers. Read live from Ed by default (read-only: never saves, submits or marks anything). Never returns answer keys.",
+        "課題1件の中身を、解くのに要るところまで返す: 締切・提出受付の開始（opensAt）・状態・出典・本文（assignment.description）に加え、学務情報システムの課題なら参考資料（files[]、id を get_document / download_course_file に渡すと中身が読める）と本文を読めたか（content.status: fetched / empty=本文なし / notFetched=未取得）、Ed Lessons の課題なら全スライドを順に（本文、クイズの各設問=質問1・質問2…の本文と選択肢、添付ファイルの名前とリンク、本人が Ed に保存済みの回答）。id は get_assignments の assignmentId / taskId、get_course の assignment:… の id、または search で見つけた Ed の設問・スライドの document:… の id、Ed の lesson:<番号> / slide:<番号> / question:<番号>。既定で Ed から読み直す（読み取りのみ。回答の保存・提出・既読化はしない）。正解・解説は返さない。 / One assignment with what it takes to work on it: deadline, status, sources and, for an Ed lesson, every slide in order with its text, each quiz question (質問1, 質問2, ...) with prompt and choices, file names and links, and the student's own saved answers. Read live from Ed by default (read-only: never saves, submits or marks anything). Never returns answer keys.",
     },
     {
       id: z
         .string()
         .min(1)
         .max(200)
-        .describe('assignment:… または task:… の id / An assignment or task id'),
+        .describe(
+          'assignment:…、task:…、Ed の document:…、lesson:<番号>、slide:<番号>、question:<番号>',
+        ),
       refresh: z
         .boolean()
         .optional()
@@ -1210,10 +1226,23 @@ export function createMcpServer(deps: McpDeps): McpServer {
         });
         const read = await readDocument(handle, { render: 'text', defaultPages: 1000, ocr: false });
         const all = read.pages.map((p) => p.text).join('\n\n');
+        const indexed = uc.sync.stores.entities.getOfKind('document', read.document.id);
+        const contentStatus = indexed?.extra?.contentStatus;
+        const status = read.unsupported
+          ? 'failed'
+          : contentStatus === 'partial'
+            ? 'partial'
+            : contentStatus === 'missing'
+              ? 'failed'
+              : 'downloaded';
         const max = a.maxChars ?? 20_000;
         return {
           data: {
-            file: { ...read.document, status: read.unsupported ? 'failed' : 'downloaded' },
+            file: {
+              ...read.document,
+              status,
+              ...(typeof contentStatus === 'string' ? { contentStatus } : {}),
+            },
             ...(includeText && all
               ? {
                   text: {
@@ -1230,7 +1259,7 @@ export function createMcpServer(deps: McpDeps): McpServer {
           },
         };
       };
-      if (isHttpUrl(a.file)) return openLikeGetDocument();
+      if (isHttpUrl(a.file) || a.file.includes('!/')) return openLikeGetDocument();
       const run =
         deps.downloadFiles ??
         ((refs: string[], o: { extract: boolean }) => {

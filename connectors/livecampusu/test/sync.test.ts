@@ -70,6 +70,7 @@ describe('LiveCampusUAdapter.sync (fake LCU server)', () => {
       'lcu.exam': 2,
       'lcu.attendance': 2,
       'lcu.notice': 7,
+      'lcu.reference': 3,
     });
     expect(result.warnings).toBeUndefined();
     expect(result.hasMore).toBe(false);
@@ -81,6 +82,7 @@ describe('LiveCampusUAdapter.sync (fake LCU server)', () => {
         'lcu.submissionInfo',
         'lcu.warningNotice',
         'lcu.notice',
+        'lcu.reference',
         'lcu.attendance',
         // Grades are off here: the disabled opt-in types are complete with zero items.
         'lcu.grade',
@@ -103,6 +105,79 @@ describe('LiveCampusUAdapter.sync (fake LCU server)', () => {
     expect(strategy.persisted).toEqual(['S1']);
     // Credentials never end up in payloads.
     expect(JSON.stringify(result.items)).not.toMatch(/JSESSIONID|csrf-|tx-|S1\b/);
+  });
+
+  it('syncs a course board and shared file, then downloads the listed file', async () => {
+    const { adapter, ctx, server } = setup({ referenceExample: true });
+    const result = await adapter.sync({ mode: 'initial' });
+    const raw = byType(result)['lcu.reference']?.find(
+      (item) => item.externalId === '2026-77351100-61',
+    );
+    expect(raw?.payload).toMatchObject({
+      boards: [
+        {
+          title: '演習のお知らせ',
+          body: '演習の締切は10月10日です。',
+          comments: [{ body: '資料を確認してください。' }],
+        },
+      ],
+      folders: [{ name: '配布資料', files: [{ name: '演習資料.txt' }], filesComplete: true }],
+    });
+    expect(result.complete?.sourceTypes).toContain('lcu.reference');
+    const normalizer = createLiveCampusUNormalizer({ deployment: adapter.deployment });
+    const out = await normalizer.normalize(
+      {
+        id: 'raw:reference',
+        sourceId: ctx.sourceId,
+        sourceType: 'lcu.reference',
+        externalId: raw?.externalId ?? '',
+        payload: raw?.payload,
+        fetchedAt: '2026-10-01T03:00:00.000Z',
+        sourceUpdatedAt: undefined,
+        contentHash: 'x',
+      },
+      createNormalizeContext({
+        sourceId: ctx.sourceId,
+        sourceSystem: 'livecampusu',
+        profile: TEST_PROFILE,
+      }),
+    );
+    expect(
+      out.entities.some(
+        ({ entity }) => entity.kind === 'message' && entity.body?.includes('締切は10月10日'),
+      ),
+    ).toBe(true);
+    const doc = out.entities.find(
+      ({ entity }) => entity.kind === 'document' && entity.title === '演習資料.txt',
+    )?.entity;
+    if (doc?.kind !== 'document') throw new Error('shared file document missing');
+    const file = adapter.describeFile({
+      sourceType: 'lcu.reference',
+      externalId: raw?.externalId ?? '',
+      payload: raw?.payload,
+      document: { title: doc.title, path: doc.path },
+    });
+    expect(file?.name).toBe('演習資料.txt');
+    const directory = mkdtempSync(path.join(tmpdir(), 'lcu-reference-'));
+    try {
+      const targetPath = path.join(directory, '演習資料.txt');
+      const downloaded = await adapter.downloadFiles([
+        {
+          externalId: file?.externalId ?? '',
+          payload: raw?.payload,
+          targetPath,
+          maxBytes: 1024,
+          extract: true,
+        },
+      ]);
+      expect(downloaded.results).toMatchObject([{ status: 'downloaded' }]);
+      expect(readFileSync(targetPath, 'utf8')).toBe('bytes of 演習資料.txt');
+      expect(
+        server.paths().some((p) => p.includes('fileUpload/download/SC_12001B00_01_SHARE0')),
+      ).toBe(true);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 
   it('merges importantNotice JSON and list rows into one notice per contact', async () => {

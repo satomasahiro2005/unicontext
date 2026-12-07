@@ -401,7 +401,7 @@ entities:
     - kind: assignment
       when: >-
         $exists(dueAt) or
-        $contains(title, /課題|レポート|宿題|提出|テスト|クイズ|quiz|assignment|homework|report/i)
+        $contains(title, /課題|レポート|宿題|提出|assignment|homework|report/i)
       key: '$string(id)'
       fields:
         title: title
@@ -418,7 +418,7 @@ entities:
     - kind: submission
       when: >-
         $exists(status) and ($exists(dueAt) or
-        $contains(title, /課題|レポート|宿題|提出|テスト|クイズ|quiz|assignment|homework|report/i))
+        $contains(title, /課題|レポート|宿題|提出|assignment|homework|report/i))
       key: '"l" & $string(id)'
       fields:
         assignmentId: { ref: assignment, key: '$string(id)' }
@@ -518,8 +518,7 @@ entities:
           _parent.lessonTitle & (_parent.quizSlides > 1 ? " " & _parent.slideTitle : "") & " 質問" &
           $string(number)
         text: >-
-          $plainText(content) & ($count(answers) > 0 ? "\n選択肢:\n" &
-          $join($map(answers, function($a, $i) { $string($i + 1) & ". " & $plainText($a) }), "\n") : "")
+          $edQuestion($).text
         url: >-
           "https://edstem.org/" & $vars.region & "/courses/" & _parent.courseId & "/lessons/" &
           _parent.lessonId & "/slides/" & slideId
@@ -534,6 +533,8 @@ entities:
         slideId: slideId
         questionNumber: number
         questionType: type
+        contentStatus: '$edQuestion($).status'
+        inputFields: '$edQuestion($).fields'
       ref:
         url: >-
           "https://edstem.org/" & $vars.region & "/courses/" & _parent.courseId & "/lessons/" &
@@ -586,7 +587,7 @@ facts:
   - sourceType: edstem.lesson_detail
     when: >-
       $not($exists(dueAt)) and
-      $contains(title, /課題|レポート|宿題|提出|テスト|クイズ|quiz|assignment|homework|report/i) and
+      $contains(title, /課題|レポート|宿題|提出|assignment|homework|report/i) and
       $exists($extractDeadline($plainText($append(outline, slides.content)), availableAt ? availableAt : createdAt))
     subject: { ref: assignment, key: '$string(id)' }
     predicate: assignment_due
@@ -605,7 +606,7 @@ facts:
   - sourceType: edstem.lesson_detail
     when: >-
       $not($exists(dueAt)) and $exists(lockedAt) and
-      $contains(title, /課題|レポート|宿題|提出|テスト|クイズ|quiz|assignment|homework|report/i) and
+      $contains(title, /課題|レポート|宿題|提出|assignment|homework|report/i) and
       $not($exists($extractDeadline($plainText($append(outline, slides.content)), availableAt ? availableAt : createdAt)))
     subject: { ref: assignment, key: '$string(id)' }
     predicate: assignment_due

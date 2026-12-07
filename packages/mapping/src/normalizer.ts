@@ -36,6 +36,7 @@ import {
 import { miniSchemaToZod } from './drift.js';
 import { evalExpr, toArray } from './expr.js';
 import { stripCredentials } from './sanitize.js';
+import { edQuestionView } from './ed-question.js';
 import type { EntityRule, FactRule, FieldValue, MappingSpec, RefSpecInput } from './spec.js';
 
 /** Key under which the runner stores fan-out context (`attach`) in a payload. */
@@ -98,6 +99,7 @@ function helperFunctions(ctx: NormalizeContext): Bindings {
       return t ? { year: t.year, term: t.termCode ?? t.name } : undefined;
     },
     plainText: (markup: unknown): string | undefined => plainText(markup),
+    edQuestion: (question: unknown) => edQuestionView(question),
     extractDeadline: (
       text: unknown,
       reference: unknown,

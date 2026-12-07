@@ -9,3 +9,4 @@ export * from './normalizer.js';
 export * from './runner.js';
 export * from './adapter.js';
 export * from './secrets.js';
+export * from './ed-question.js';

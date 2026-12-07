@@ -540,6 +540,7 @@ describe('EdStem through edstem-mcp (bunizao/edstem-cli)', () => {
       'edstem.slide_question:423710',
       'edstem.slide_question:5001',
       'edstem.slide_question:5002',
+      'edstem.slide_question:5003',
       'edstem.thread:1001',
       'edstem.thread:1002',
       'edstem.thread:1003',
@@ -732,6 +733,14 @@ describe('EdStem through edstem-mcp (bunizao/edstem-cli)', () => {
       '主キーの性質はどれか\n選択肢:\n1. 一意である\n2. NULL を許す',
     );
     expect(byTitle['Quiz 2 後半 質問1']?.text).toBe('第2正規形を説明せよ');
+    expect(byTitle['Quiz 2 後半 質問2']).toMatchObject({
+      text: expect.stringContaining('空欄を埋めてください。'),
+      extra: {
+        edKind: 'question',
+        contentStatus: 'full',
+        inputFields: [{ kind: 'select', name: 'answer', options: ['DB', 'DBMS'] }],
+      },
+    });
     expect(JSON.stringify(docs)).not.toContain('SECRET-ANSWER-KEY');
     // the lesson text, slide by slide
     expect(byTitle['当日の講義資料']).toMatchObject({
@@ -752,6 +761,19 @@ describe('EdStem through edstem-mcp (bunizao/edstem-cli)', () => {
       .filter((o) => o.item.sourceType === 'edstem.slide_question')
       .flatMap((o) => o.out.entities.map((e) => e.ref));
     expect(refs[0]).toMatchObject({ authority: 'lms' });
+  });
+
+  it('keeps an undated Ed quiz discoverable without inventing a submission task', async () => {
+    const { entities } = await normalizeAll(edSpec(), [
+      {
+        sourceType: 'edstem.lesson',
+        externalId: '9001',
+        payload: { id: 9001, courseId: 55, title: 'Quiz: practice', status: 'unattempted' },
+      },
+    ]);
+    expect(
+      entities.filter((entity) => entity.kind === 'assignment' || entity.kind === 'submission'),
+    ).toEqual([]);
   });
 
   it('maps files written into lesson text as attachment documents, and labels lessons "Ed Lessons"', async () => {
@@ -787,7 +809,10 @@ describe('EdStem through edstem-mcp (bunizao/edstem-cli)', () => {
           o.item.sourceType,
         ),
       )
-      .flatMap((o) => [...o.out.entities.map((e) => e.ref), ...(o.out.facts ?? []).map((f) => f.ref)]);
+      .flatMap((o) => [
+        ...o.out.entities.map((e) => e.ref),
+        ...(o.out.facts ?? []).map((f) => f.ref),
+      ]);
     expect(lessonRefs.length).toBeGreaterThan(8);
     expect(new Set(lessonRefs.map((r) => r?.sourceLabel))).toEqual(new Set(['Ed Lessons']));
     const threadRefs = outputs

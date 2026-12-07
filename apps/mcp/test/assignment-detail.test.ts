@@ -171,12 +171,28 @@ describe('get_assignment (Ed lesson)', () => {
     expect(slides.map((s) => s.title)).toEqual(['前半', '後半']);
     expect(slides[0]?.questions?.[0]).toMatchObject({
       number: 1,
-      prompt: '主キーの性質はどれか',
+      prompt: expect.stringContaining('主キーの性質はどれか'),
       choices: ['一意である', 'NULL を許す'],
       myAnswer: { choices: [1], correct: true },
     });
+    expect(slides[1]?.questions?.[1]).toMatchObject({
+      prompt: expect.stringContaining('空欄を埋めてください。'),
+      contentStatus: 'full',
+      inputFields: [{ kind: 'select', name: 'answer', options: ['DB', 'DBMS'] }],
+    });
     expect(JSON.stringify(out)).not.toContain('SECRET-ANSWER-KEY');
     expect(JSON.stringify(out)).not.toContain('solution');
+  });
+
+  it('opens the containing quiz from its lesson, slide and question ids', async () => {
+    const { call } = await setup();
+    for (const id of ['lesson:2003', 'slide:7002', 'question:5003']) {
+      const out = await call<AssignmentDetailView>('get_assignment', { id, refresh: false });
+      expect(out.data.lesson?.lessonId).toBe(2003);
+      expect(out.data.lesson?.slides[1]?.questions?.[1]?.prompt).toContain(
+        '空欄を埋めてください。',
+      );
+    }
   });
 
   it('answers from what the sync stored when Ed cannot be read now', async () => {

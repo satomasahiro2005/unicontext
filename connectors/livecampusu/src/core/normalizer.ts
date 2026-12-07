@@ -40,6 +40,7 @@ import {
   GradePayloadSchema,
   type LcuRawType,
   type NoticePayload,
+  type ReferencePayload,
   PAYLOAD_SCHEMAS,
   SubmissionInformationSchema,
   WarningNoticePayloadSchema,
@@ -59,7 +60,7 @@ import {
 } from './text.js';
 
 // 6: term_slots facts (前半/後半 per timetable slot) from the subject text of notices/assignments.
-export const NORMALIZER_VERSION = '8';
+export const NORMALIZER_VERSION = '9';
 export const SELF_PERSON_KEY = 'self';
 
 export interface LiveCampusUNormalizerOptions {
@@ -75,6 +76,11 @@ function dateParts(date: string): { year: number; month: number; day: number } |
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
   if (!m) return undefined;
   return { year: Number(m[1]), month: Number(m[2]), day: Number(m[3]) };
+}
+
+function japaneseDateTime(value: string, tz: string): string | undefined {
+  const m = /^(\d{4})年(\d{1,2})月(\d{1,2})日\s+(\d{1,2})時(\d{1,2})分/.exec(value);
+  return m ? iso(parseSlashDateTime(`${m[1]}/${m[2]}/${m[3]} ${m[4]}:${m[5]}`), tz) : undefined;
 }
 
 function dayOfWeekOf(date: string): number | undefined {
@@ -190,6 +196,291 @@ export function createLiveCampusUNormalizer(options: LiveCampusUNormalizerOption
         key ? ctx.id('courseOffering', key) : undefined;
 
       switch (type) {
+        case 'lcu.reference': {
+          const p = item.payload as ReferencePayload;
+          const coId = offering(p.offeringKey);
+          const ref = refFor(
+            p.source.screen,
+            `subjectInfomationSearch.classSubject=${p.classSubject}`,
+          );
+          for (const board of p.boards) {
+            const boardRef = refFor(d.screens.referenceBoard ?? p.source.screen, board.title);
+            const updated = iso(parseSlashDateTime(board.updated), ctx.timezone);
+            const threadId = ctx.id('thread', 'reference-board', p.offeringKey, board.title);
+            entities.push({
+              entity: {
+                id: threadId,
+                kind: 'thread',
+                title: board.title,
+                platform: 'livecampusu',
+                ...(coId ? { courseOfferingId: coId } : {}),
+                url: lcuUrl(d, p.source.screen),
+                extra: {
+                  commentCount: board.commentCount,
+                  attachmentsComplete: board.attachmentsComplete,
+                  attachments: board.attachments,
+                  links: board.links,
+                },
+              },
+              ref: boardRef,
+            });
+            entities.push({
+              entity: {
+                id: ctx.id('message', 'reference-board', p.offeringKey, board.title),
+                kind: 'message',
+                threadId,
+                body: board.body,
+                ...(updated ? { sentAt: updated } : {}),
+                ...(coId ? { courseOfferingId: coId } : {}),
+                url: lcuUrl(d, p.source.screen),
+              },
+              ref: boardRef,
+            });
+            for (const comment of board.comments) {
+              const sentAt = japaneseDateTime(comment.posted, ctx.timezone);
+              entities.push({
+                entity: {
+                  id: ctx.id(
+                    'message',
+                    'reference-comment',
+                    p.offeringKey,
+                    board.title,
+                    comment.key,
+                  ),
+                  kind: 'message',
+                  threadId,
+                  body: comment.body,
+                  ...(comment.author ? { authorName: comment.author } : {}),
+                  ...(sentAt ? { sentAt } : {}),
+                  ...(coId ? { courseOfferingId: coId } : {}),
+                  url: lcuUrl(d, p.source.screen),
+                },
+                ref: boardRef,
+              });
+              for (const file of comment.attachments) {
+                const documentId = ctx.id(
+                  'document',
+                  'reference-comment-file',
+                  p.offeringKey,
+                  board.title,
+                  comment.key,
+                  file.name,
+                );
+                entities.push({
+                  entity: {
+                    id: documentId,
+                    kind: 'document',
+                    title: file.name,
+                    path: `/授業参考情報/掲示板/${board.title}/コメント/${comment.key}/${file.name}`,
+                    ...(file.size !== undefined ? { sizeBytes: file.size } : {}),
+                    ...(coId ? { courseOfferingId: coId } : {}),
+                    url: lcuUrl(d, p.source.screen),
+                  },
+                  ref: boardRef,
+                });
+                entities.push({
+                  entity: {
+                    id: ctx.id(
+                      'material',
+                      'reference-comment-file',
+                      p.offeringKey,
+                      board.title,
+                      comment.key,
+                      file.name,
+                    ),
+                    kind: 'material',
+                    title: file.name,
+                    documentId,
+                    ...(coId ? { courseOfferingId: coId } : {}),
+                    url: lcuUrl(d, p.source.screen),
+                  },
+                  ref: boardRef,
+                });
+              }
+            }
+            if (board.body)
+              entities.push({
+                entity: {
+                  id: ctx.id('document', 'reference-board-body', p.offeringKey, board.title),
+                  kind: 'document',
+                  title: `${board.title}（掲示板）`,
+                  text: board.body,
+                  path: `/授業参考情報/掲示板/${board.title}/本文`,
+                  ...(coId ? { courseOfferingId: coId } : {}),
+                  ...(updated ? { modifiedAt: updated } : {}),
+                  url: lcuUrl(d, p.source.screen),
+                },
+                ref: boardRef,
+              });
+            for (const file of board.attachments) {
+              const documentId = ctx.id(
+                'document',
+                'reference-board-file',
+                p.offeringKey,
+                board.title,
+                file.name,
+              );
+              entities.push({
+                entity: {
+                  id: documentId,
+                  kind: 'document',
+                  title: file.name,
+                  path: `/授業参考情報/掲示板/${board.title}/${file.name}`,
+                  ...(file.size !== undefined ? { sizeBytes: file.size } : {}),
+                  ...(coId ? { courseOfferingId: coId } : {}),
+                  url: lcuUrl(d, p.source.screen),
+                },
+                ref: boardRef,
+              });
+              entities.push({
+                entity: {
+                  id: ctx.id(
+                    'material',
+                    'reference-board-file',
+                    p.offeringKey,
+                    board.title,
+                    file.name,
+                  ),
+                  kind: 'material',
+                  title: file.name,
+                  materialKind: /\.pdf$/i.test(file.name)
+                    ? 'handout'
+                    : /\.(zip|tar\.gz|tgz)$/i.test(file.name)
+                      ? 'code'
+                      : 'other',
+                  documentId,
+                  ...(coId ? { courseOfferingId: coId } : {}),
+                  url: lcuUrl(d, p.source.screen),
+                },
+                ref: boardRef,
+              });
+            }
+          }
+          for (const folder of p.folders)
+            for (const file of folder.files) {
+              const documentId = ctx.id(
+                'document',
+                'reference-shared-file',
+                p.offeringKey,
+                folder.name,
+                file.name,
+              );
+              entities.push({
+                entity: {
+                  id: documentId,
+                  kind: 'document',
+                  title: file.name,
+                  path: `/授業参考情報/共有ファイル/${folder.name}/${file.name}`,
+                  ...(file.size !== undefined ? { sizeBytes: file.size } : {}),
+                  ...(coId ? { courseOfferingId: coId } : {}),
+                  url: lcuUrl(d, p.source.screen),
+                },
+                ref,
+              });
+              entities.push({
+                entity: {
+                  id: ctx.id(
+                    'material',
+                    'reference-shared-file',
+                    p.offeringKey,
+                    folder.name,
+                    file.name,
+                  ),
+                  kind: 'material',
+                  title: file.name,
+                  materialKind: /\.pdf$/i.test(file.name)
+                    ? 'handout'
+                    : /\.(zip|tar\.gz|tgz)$/i.test(file.name)
+                      ? 'code'
+                      : 'other',
+                  documentId,
+                  ...(coId ? { courseOfferingId: coId } : {}),
+                  url: lcuUrl(d, p.source.screen),
+                },
+                ref,
+              });
+            }
+          for (const [index, link] of p.links.entries())
+            entities.push({
+              entity: {
+                id: ctx.id('document', 'reference-link', p.offeringKey, String(index), link.url),
+                kind: 'document',
+                title: link.title,
+                text: link.url,
+                url: link.url,
+                path: `/授業参考情報/リンク/${link.title}`,
+                ...(coId ? { courseOfferingId: coId } : {}),
+              },
+              ref,
+            });
+          for (const [index, faq] of p.faqs.entries())
+            entities.push({
+              entity: {
+                id: ctx.id('document', 'reference-faq', p.offeringKey, String(index), faq.question),
+                kind: 'document',
+                title: faq.question,
+                text: faq.answer,
+                path: `/授業参考情報/FAQ/${faq.question}`,
+                ...(coId ? { courseOfferingId: coId } : {}),
+                url: lcuUrl(d, p.source.screen),
+              },
+              ref,
+            });
+          for (const question of p.personalQuestions) {
+            const threadId = ctx.id(
+              'thread',
+              'reference-personal-question',
+              p.offeringKey,
+              question.title,
+            );
+            const updated = iso(parseSlashDateTime(question.updated), ctx.timezone);
+            entities.push({
+              entity: {
+                id: threadId,
+                kind: 'thread',
+                title: question.title,
+                platform: 'livecampusu-personal-question',
+                ...(coId ? { courseOfferingId: coId } : {}),
+                url: lcuUrl(d, p.source.screen),
+                extra: { status: question.status, answerFetched: Boolean(question.answer) },
+              },
+              ref,
+            });
+            if (question.question)
+              entities.push({
+                entity: {
+                  id: ctx.id(
+                    'message',
+                    'reference-personal-question',
+                    p.offeringKey,
+                    question.title,
+                  ),
+                  kind: 'message',
+                  threadId,
+                  body: question.question,
+                  isQuestion: true,
+                  ...(coId ? { courseOfferingId: coId } : {}),
+                  url: lcuUrl(d, p.source.screen),
+                },
+                ref,
+              });
+            if (question.answer)
+              entities.push({
+                entity: {
+                  id: ctx.id('message', 'reference-personal-answer', p.offeringKey, question.title),
+                  kind: 'message',
+                  threadId,
+                  body: question.answer,
+                  authorRole: 'instructor',
+                  ...(updated ? { sentAt: updated } : {}),
+                  ...(coId ? { courseOfferingId: coId } : {}),
+                  url: lcuUrl(d, p.source.screen),
+                },
+                ref,
+              });
+          }
+          break;
+        }
         case 'lcu.course': {
           const p = item.payload as CoursePayload;
           const courseId = ctx.id('course', p.subjectCode);

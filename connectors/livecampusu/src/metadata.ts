@@ -18,6 +18,8 @@ export const metadata = defineMetadata({
     'timetable',
     'rooms',
     'announcements',
+    'messages',
+    'materials',
     'assignments',
     'submissions',
     'exams',
