@@ -19,6 +19,11 @@ import {
 } from './parsers/assignments.js';
 import { parseCalendarEvents } from './parsers/calendar.js';
 import {
+  parsePersonalQuestion,
+  parseReferenceBoard,
+  parseReferenceList,
+} from './parsers/references.js';
+import {
   type NoticeListRow,
   noticeKey,
   parseNoticeAttachments,
@@ -55,6 +60,7 @@ import {
   type ImportantNotice,
   type NoticeDetailPayload,
   type NoticePayload,
+  type ReferencePayload,
   RAW_TYPES,
 } from './schemas.js';
 import {
@@ -487,6 +493,120 @@ async function runLcuSyncSteps(ctx: LcuSyncContext, input: SyncInput): Promise<L
     );
   }
 
+  // 授業参考情報: select every enrolled course, then read its boards and shared-file widgets.
+  // A failed course leaves its prior raw item untouched because this type is not marked complete.
+  if (
+    d.screens.referenceList &&
+    d.screens.referenceBoard &&
+    d.actions.referenceInit &&
+    d.actions.referenceSelectSubject &&
+    d.actions.referenceSelectBoard &&
+    subjectListsOk
+  ) {
+    await step('references', async () => {
+      let failed = 0;
+      for (const rec of offerings.values()) {
+        const value = rec.subjectList?.value;
+        const semester = rec.semesterCode;
+        if (!value || !semester) continue;
+        try {
+          const select = async () => {
+            await session.openReferenceList();
+            const page = await session.selectReferenceCourse(rec.year, semester, value);
+            const parsed = parseReferenceList(page.html);
+            if (!parsed) throw new Error('the reference list did not open');
+            return parsed;
+          };
+          const list = await select();
+          const folders: ReferencePayload['folders'] = [];
+          for (const folder of list.folders) {
+            const files = parseNoticeAttachments(await session.loadReferenceFiles(folder.loadPath));
+            if (!files) throw new Error(`shared-file list failed: ${folder.name}`);
+            folders.push({ name: folder.name, files, filesComplete: true });
+          }
+          const boards: ReferencePayload['boards'] = [];
+          for (const row of list.boards) {
+            await select();
+            const page = await session.openReferenceBoard(row.rowIndex);
+            let detail = parseReferenceBoard(page.html);
+            if (!detail) throw new Error(`board detail failed: ${row.title}`);
+            if (detail.comments.length < row.commentCount && d.actions.referenceShowAllComments) {
+              detail = parseReferenceBoard((await session.showAllReferenceComments()).html);
+              if (!detail || detail.comments.length < row.commentCount)
+                throw new Error(`board comments were incomplete: ${row.title}`);
+            }
+            const files = detail.attachmentLoadPath
+              ? parseNoticeAttachments(await session.loadReferenceFiles(detail.attachmentLoadPath))
+              : [];
+            if (!files) throw new Error(`board file list failed: ${row.title}`);
+            const comments: ReferencePayload['boards'][number]['comments'] = [];
+            for (const comment of detail.comments) {
+              const attached = comment.attachmentLoadPath
+                ? parseNoticeAttachments(
+                    await session.loadReferenceFiles(comment.attachmentLoadPath),
+                  )
+                : [];
+              if (!attached) throw new Error(`comment file list failed: ${row.title}`);
+              comments.push({
+                key: comment.key,
+                author: comment.author,
+                posted: comment.posted,
+                body: comment.body,
+                attachments: attached,
+              });
+            }
+            boards.push({
+              title: row.title,
+              body: detail.body,
+              updated: row.updated,
+              commentCount: row.commentCount,
+              links: detail.links,
+              attachments: files,
+              attachmentsComplete: true,
+              comments,
+            });
+          }
+          const personalQuestions: ReferencePayload['personalQuestions'] = [];
+          for (const row of list.questions) {
+            await select();
+            const detail = parsePersonalQuestion(
+              (await session.openPersonalQuestion(row.rowIndex)).html,
+            );
+            if (!detail) throw new Error(`personal question detail failed: ${row.title}`);
+            personalQuestions.push({
+              title: row.title,
+              status: row.status,
+              updated: row.updated,
+              question: detail.question,
+              answer: detail.answer,
+            });
+          }
+          add({
+            sourceType: RAW_TYPES.reference,
+            externalId: rec.key,
+            payload: {
+              offeringKey: rec.key,
+              year: rec.year,
+              semester,
+              classSubject: value,
+              boards,
+              folders,
+              links: list.links,
+              faqs: list.faqs,
+              personalQuestions,
+              source: { screen: d.screens.referenceList! },
+            } satisfies ReferencePayload,
+          });
+        } catch (e) {
+          if (e instanceof SessionRestartedError || isFatal(e)) throw e;
+          failed++;
+          warnings.push(`reference ${rec.key}: ${errorMessage(e)}`);
+        }
+      }
+      if (failed) throw new Error(`${failed} course reference lists failed`);
+    });
+  } else steps.references = 'skipped';
+
   for (const ev of calendar) {
     const title = String(ev.title);
     const start = String(ev.start);
@@ -628,6 +748,7 @@ async function runLcuSyncSteps(ctx: LcuSyncContext, input: SyncInput): Promise<L
   if (submissionInfo) complete.push(RAW_TYPES.submissionInfo);
   if (warningNotices) complete.push(RAW_TYPES.warningNotice);
   if (noticeOutcome.listOk) complete.push(RAW_TYPES.notice);
+  if (steps.references === 'ok') complete.push(RAW_TYPES.reference);
   // Disabled opt-in types are complete with zero items: previously synced rows are removed.
   if (attendanceOk || !o.attendance) complete.push(RAW_TYPES.attendance);
   if (gradesOk || !o.grades) complete.push(RAW_TYPES.grade);

@@ -79,7 +79,9 @@ export type PolicyGrant =
   | 'notice-attachment-download'
   | 'assignment-detail'
   | 'assignment-attachments'
-  | 'assignment-attachment-download';
+  | 'assignment-attachment-download'
+  | 'reference-attachments'
+  | 'reference-attachment-download';
 
 const NOTICE_DETAIL_GRANTS: ReadonlySet<PolicyGrant | undefined> = new Set([
   'notice-detail',
@@ -88,16 +90,18 @@ const NOTICE_DETAIL_GRANTS: ReadonlySet<PolicyGrant | undefined> = new Set([
 const ATTACHMENT_LIST_GRANTS: ReadonlySet<PolicyGrant | undefined> = new Set([
   'notice-attachments',
   'assignment-attachments',
+  'reference-attachments',
 ]);
 const ATTACHMENT_DOWNLOAD_GRANTS: ReadonlySet<PolicyGrant | undefined> = new Set([
   'notice-attachment-download',
   'assignment-attachment-download',
+  'reference-attachment-download',
 ]);
 const DEFAULT_ASSIGNMENT_LIST_SCREEN = 'SC_14002B00_01';
 const DEFAULT_ASSIGNMENT_READ_SCREENS = ['SC_14002B00_02', 'SC_14002B00_03'];
 
 /** `fileUpload/load/<id>`: the only fileUpload* call ever made (notice-attachments grant). */
-const ATTACHMENT_LIST_PATH = /^fileUpload\/load\/[A-Za-z0-9]{1,16}$/;
+const ATTACHMENT_LIST_PATH = /^fileUpload\/load\/[A-Za-z0-9_]{1,40}$/;
 /** `fileUpload/download/<prefix>/<temporaryId>`: one attachment (notice-attachment-download grant). */
 const ATTACHMENT_DOWNLOAD_PATH =
   /^fileUpload\/download\/[A-Za-z0-9_-]{1,64}\/[A-Za-z0-9_-]{1,128}$/;

@@ -53,6 +53,23 @@ describe('text extraction', () => {
     expect(htmlToText('<p>one</p><p>two</p>')).toBe('one\ntwo');
   });
 
+  it('keeps assignment headings, links, lists, tables and a legacy charset', async () => {
+    const html =
+      '<meta charset="Shift_JIS"><h2>課題</h2><p>提出は<a href="https://example.edu/task">こちら</a></p><ol><li>準備</li><li>提出</li></ol><table><tr><th>項目</th><th>期限</th></tr><tr><td>レポート</td><td>金曜</td></tr></table>';
+    const bytes = Buffer.from(new TextEncoder().encode(html));
+    const text = (await extractContent(bytes, 'html')).text ?? '';
+    expect(text).toContain('## 課題');
+    expect(text).toContain('[こちら](https://example.edu/task)');
+    expect(text).toContain('1. 準備');
+    expect(text).toContain('レポート | 金曜');
+    const legacy = new Uint8Array([
+      0x3c, 0x6d, 0x65, 0x74, 0x61, 0x20, 0x63, 0x68, 0x61, 0x72, 0x73, 0x65, 0x74, 0x3d, 0x53,
+      0x68, 0x69, 0x66, 0x74, 0x5f, 0x4a, 0x49, 0x53, 0x3e, 0x3c, 0x70, 0x3e, 0x83, 0x66, 0x81,
+      0x5b, 0x83, 0x5e, 0x3c, 0x2f, 0x70, 0x3e,
+    ]);
+    expect((await extractContent(legacy, 'html')).text).toContain('データ');
+  });
+
   it('returns nothing for unknown binary types', async () => {
     expect(await extractContent(new Uint8Array([1, 2, 3]), 'bin')).toEqual({});
   });

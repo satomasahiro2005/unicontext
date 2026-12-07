@@ -227,6 +227,17 @@ describe('course resolution', () => {
     expect(r2.isError).toBe(true);
   });
 
+  it('returns a schema-compatible structured error when an Ed document cannot be opened', async () => {
+    const r = await call('get_assignment', { id: 'document:missing-question' });
+    expect(r.isError).toBe(true);
+    expect(r.structured).toMatchObject({
+      data: { error: { code: 'validation', tool: 'get_assignment' } },
+      citations: [],
+      conflicts: [],
+      answerHint: '',
+    });
+  });
+
   it('a course filter is resolved for other tools too', async () => {
     const r = await call('get_assignments', { courseOfferingId: 'データベース' });
     expect(r.isError, r.text).toBe(false);

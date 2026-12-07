@@ -39,7 +39,13 @@ import {
   resolveDeployment,
 } from './core/deployment.js';
 import { LcuSession } from './core/session.js';
-import { AssignmentPayloadSchema, NoticePayloadSchema, RAW_TYPES } from './core/schemas.js';
+import {
+  AssignmentPayloadSchema,
+  NoticePayloadSchema,
+  ReferencePayloadSchema,
+  RAW_TYPES,
+} from './core/schemas.js';
+import { parseReferenceBoard, parseReferenceList } from './core/parsers/references.js';
 import {
   type AssignmentCacheEntry,
   downloadAssignmentReferencesOnDemand,
@@ -128,7 +134,7 @@ export class LiveCampusUAdapter
    * Notice attachments and assignment 参考資料 are files: fetched only on the student's request
    * (never by a sync).
    */
-  readonly fileSourceTypes = [RAW_TYPES.notice, RAW_TYPES.assignment];
+  readonly fileSourceTypes = [RAW_TYPES.notice, RAW_TYPES.assignment, RAW_TYPES.reference];
   readonly fileTextSourceTypes = [FILE_TEXT_SOURCE_TYPE];
   readonly hostExtractsFileText = true;
 
@@ -362,8 +368,56 @@ export class LiveCampusUAdapter
     sourceType: string;
     externalId: string;
     payload: unknown;
-    document?: { title?: string } | undefined;
+    document?: { title?: string; path?: string } | undefined;
   }): DownloadableFile | undefined {
+    if (item.sourceType === RAW_TYPES.reference) {
+      const parsed = ReferencePayloadSchema.safeParse(item.payload);
+      if (!parsed.success || !item.document?.title || !item.document.path) return undefined;
+      const p = parsed.data;
+      const name = item.document.title;
+      const shared = p.folders.find(
+        (folder) =>
+          item.document!.path === `/授業参考情報/共有ファイル/${folder.name}/${name}` &&
+          folder.files.some((file) => file.name === name),
+      );
+      const board = p.boards.find(
+        (b) =>
+          item.document!.path === `/授業参考情報/掲示板/${b.title}/${name}` &&
+          b.attachments.some((file) => file.name === name),
+      );
+      const comment = p.boards
+        .flatMap((b) => b.comments.map((c) => ({ board: b, comment: c })))
+        .find(
+          ({ board: b, comment: c }) =>
+            item.document!.path === `/授業参考情報/掲示板/${b.title}/コメント/${c.key}/${name}` &&
+            c.attachments.some((file) => file.name === name),
+        );
+      if (!shared && !board && !comment) return undefined;
+      const file =
+        shared?.files.find((f) => f.name === name) ??
+        board?.attachments.find((f) => f.name === name) ??
+        comment?.comment.attachments.find((f) => f.name === name);
+      return {
+        externalId: courseReferenceExternalId({
+          year: p.year,
+          semester: p.semester,
+          classSubject: p.classSubject,
+          kind: shared ? 'shared' : comment ? 'comment' : 'board',
+          container: shared?.name ?? board?.title ?? comment!.board.title,
+          ...(comment ? { commentKey: comment.comment.key } : {}),
+          name,
+        }),
+        name,
+        container: p.offeringKey,
+        containerId: p.offeringKey,
+        isClass: true,
+        folder: shared?.name ?? board?.title ?? comment!.board.title,
+        version: `${file?.name}:${file?.size ?? ''}`,
+        sizeBytes: file?.size,
+        modifiedAt: board?.updated ?? comment?.board.updated,
+        mimeType: undefined,
+      };
+    }
     if (item.sourceType === RAW_TYPES.assignment) {
       const p = AssignmentPayloadSchema.safeParse(item.payload);
       if (!p.success) return undefined;
@@ -422,9 +476,15 @@ export class LiveCampusUAdapter
         year?: number;
         name: string;
       }[] = [];
+      const courseReferences: { request: FileDownloadRequest; spec: CourseReferenceSpec }[] = [];
       for (const r of requests) {
         if (r.extractOnly) {
           results.push({ externalId: r.externalId, status: 'extracted' });
+          continue;
+        }
+        const courseReference = parseCourseReferenceExternalId(r.externalId);
+        if (courseReference) {
+          courseReferences.push({ request: r, spec: courseReference });
           continue;
         }
         const reference = parseReferenceExternalId(r.externalId);
@@ -443,7 +503,7 @@ export class LiveCampusUAdapter
         }
         wanted.push({ request: r, ...parsed });
       }
-      if (wanted.length === 0 && references.length === 0)
+      if (wanted.length === 0 && references.length === 0 && courseReferences.length === 0)
         return { results, items: [], warnings: [] };
       if (this.inMaintenance())
         throw new OfflineError(
@@ -501,6 +561,51 @@ export class LiveCampusUAdapter
             w.request,
             got.find((x) => x.submissionSeq === w.submissionSeq && x.name === w.name),
           );
+      }
+      for (const { request, spec } of courseReferences) {
+        try {
+          await this.session.openReferenceList();
+          const page = await this.session.selectReferenceCourse(
+            spec.year,
+            spec.semester,
+            spec.classSubject,
+          );
+          const list = parseReferenceList(page.html);
+          if (!list) throw new Error('reference list did not open');
+          let widget: string | undefined;
+          if (spec.kind === 'shared') {
+            widget = list.folders.find((folder) => folder.name === spec.container)?.loadPath;
+          } else {
+            const row = list.boards.find((board) => board.title === spec.container);
+            if (row) {
+              const detail = parseReferenceBoard(
+                (await this.session.openReferenceBoard(row.rowIndex)).html,
+              );
+              widget =
+                spec.kind === 'comment'
+                  ? detail?.comments.find((comment) => comment.key === spec.commentKey)
+                      ?.attachmentLoadPath
+                  : detail?.attachmentLoadPath;
+            }
+          }
+          if (!widget) {
+            save(request, { status: 'notFound', error: 'reference file widget was not found' });
+            continue;
+          }
+          const file = await this.session.downloadReferenceFile(
+            widget,
+            spec.name,
+            request.maxBytes,
+          );
+          save(
+            request,
+            file
+              ? { status: 'downloaded', ...file }
+              : { status: 'notFound', error: 'file was not listed' },
+          );
+        } catch (e) {
+          save(request, { status: 'failed', error: e instanceof Error ? e.message : String(e) });
+        }
       }
       this.ctx.logger.info('LiveCampusU files downloaded on request', {
         downloaded: results.filter((r) => r.status === 'downloaded').length,
@@ -565,9 +670,12 @@ export class LiveCampusUAdapter
         });
       }
       this.lastHealth = {
-        state: 'healthy',
+        state: outcome.stats.steps.references === 'failed' ? 'degraded' : 'healthy',
         checkedAt: this.ctx.clock.now().toISOString(),
         lastSuccessAt: this.ctx.clock.now().toISOString(),
+        ...(outcome.stats.steps.references === 'failed'
+          ? { message: '授業参考情報の一部を取得できませんでした' }
+          : {}),
         ...(outcome.version ? { detectedVersion: outcome.version.version } : {}),
       };
       return outcome.result;
@@ -616,6 +724,42 @@ export class LiveCampusUAdapter
 
 /** Largest notice attachment fetched on request. */
 const MAX_ATTACHMENT_BYTES = 100 * 1024 * 1024;
+
+interface CourseReferenceSpec {
+  year: number;
+  semester: string;
+  classSubject: string;
+  kind: 'shared' | 'board' | 'comment';
+  container: string;
+  commentKey?: string;
+  name: string;
+}
+
+function courseReferenceExternalId(spec: CourseReferenceSpec): string {
+  return `lcu-ref:${Buffer.from(JSON.stringify(spec)).toString('base64url')}`;
+}
+
+function parseCourseReferenceExternalId(id: string): CourseReferenceSpec | undefined {
+  if (!id.startsWith('lcu-ref:')) return undefined;
+  try {
+    const value = JSON.parse(Buffer.from(id.slice(8), 'base64url').toString('utf8')) as Record<
+      string,
+      unknown
+    >;
+    if (
+      !Number.isSafeInteger(value.year) ||
+      typeof value.semester !== 'string' ||
+      typeof value.classSubject !== 'string' ||
+      (value.kind !== 'shared' && value.kind !== 'board' && value.kind !== 'comment') ||
+      typeof value.container !== 'string' ||
+      typeof value.name !== 'string'
+    )
+      return undefined;
+    return value as unknown as CourseReferenceSpec;
+  } catch {
+    return undefined;
+  }
+}
 
 /** File id of a notice attachment: `<notice key>/<listed file name>` (keys never hold a slash). */
 function attachmentExternalId(noticeKey: string, name: string): string {

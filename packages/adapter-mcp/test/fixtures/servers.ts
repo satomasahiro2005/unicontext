@@ -440,6 +440,15 @@ export const ED_SLIDE_QUESTIONS: Record<number, unknown[]> = {
       content: '<document version="2.0"><paragraph>第2正規形を説明せよ</paragraph></document>',
       answers: [],
     },
+    {
+      id: 5003,
+      slideId: 7002,
+      index: 1,
+      type: 'custom',
+      content: '短い題名',
+      template: '<ed-question><ed-paragraph>空欄を埋めてください。</ed-paragraph><ed-select name="answer" options=\'["DB","DBMS"]\'/></ed-question>',
+      answers: [],
+    },
   ],
 };
 

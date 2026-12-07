@@ -1,6 +1,7 @@
 import exifr from 'exifr';
 import { imageSize } from 'image-size';
 import JSZip from 'jszip';
+import { load, loadBuffer } from 'cheerio';
 import mammoth from 'mammoth';
 import { extractText, getDocumentProxy } from 'unpdf';
 import { pdfDataOptions } from './pdf-options.js';
@@ -260,25 +261,92 @@ export function decodeEntities(s: string): string {
   });
 }
 
-export function htmlToText(html: string): string {
-  const withoutNoise = html
-    .replace(/<!--[\s\S]*?-->/g, ' ')
-    .replace(/<(script|style|noscript|template)\b[\s\S]*?<\/\1\s*>/gi, ' ');
-  const title = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(withoutNoise)?.[1];
-  const body = withoutNoise
-    .replace(/<head\b[\s\S]*?<\/head\s*>/gi, ' ')
-    .replace(
-      /<br\s*\/?>|<\/(p|div|li|tr|h[1-6]|section|article|table|ul|ol|blockquote|pre)\s*>/gi,
-      '\n',
-    )
-    .replace(/<[^>]+>/g, '');
-  const text = decodeEntities(body)
-    .replace(/[ \t\u00a0]+/g, ' ')
-    .replace(/ ?\n ?/g, '\n')
+interface HtmlNode {
+  type: string;
+  name?: string;
+  data?: string;
+  children?: HtmlNode[];
+  attribs?: Record<string, string>;
+}
+
+/** HTML content as readable Markdown, retaining the structure of assignment instructions. */
+export function htmlToText(html: string | Uint8Array): string {
+  // Many teacher-authored files omit <meta charset> despite being UTF-8. Prefer valid UTF-8;
+  // otherwise let Cheerio sniff the declared legacy encoding (for example Shift_JIS).
+  let utf8: string | undefined;
+  if (typeof html !== 'string') {
+    try {
+      utf8 = new TextDecoder('utf-8', { fatal: true }).decode(html);
+    } catch {
+      // A legacy-encoded document is handled by loadBuffer below.
+    }
+  }
+  const $ =
+    typeof html === 'string' ? load(html) : utf8 ? load(utf8) : loadBuffer(Buffer.from(html));
+  const children = (node: HtmlNode): HtmlNode[] => node.children ?? [];
+  const render = (node: HtmlNode): string => {
+    if (node.type === 'text') return (node.data ?? '').replace(/\s+/g, ' ');
+    const tag = node.name?.toLowerCase() ?? '';
+    if (['script', 'style', 'noscript', 'template', 'svg', 'head'].includes(tag)) return '';
+    const inside = (): string => children(node).map(render).join('');
+    if (tag === 'br') return '\n';
+    if (tag === 'pre') {
+      const code = $(node as Parameters<typeof $>[0])
+        .text()
+        .replace(/\r\n?/g, '\n')
+        .trim();
+      return code ? `\n\n\`\`\`\n${code}\n\`\`\`\n\n` : '';
+    }
+    if (tag === 'code') return `\`${inside().trim()}\``;
+    if (tag === 'a') {
+      const label = inside().trim();
+      const href = node.attribs?.href?.trim();
+      return href && !/^javascript:/i.test(href) && label ? `[${label}](${href})` : label;
+    }
+    if (tag === 'img') return node.attribs?.alt ? `[画像: ${node.attribs.alt}]` : '';
+    if (/^h[1-6]$/.test(tag)) return `\n\n${'#'.repeat(Number(tag[1]))} ${inside().trim()}\n\n`;
+    if (tag === 'li') {
+      const parent = $(node as Parameters<typeof $>[0]).parent();
+      const start = Number(parent.attr('start') ?? '1');
+      const number =
+        (Number.isSafeInteger(start) ? start : 1) +
+        $(node as Parameters<typeof $>[0]).prevAll('li').length;
+      return `\n${parent.is('ol') ? `${number}.` : '-'} ${inside().trim()}\n`;
+    }
+    if (tag === 'table') {
+      const rows = $(node as Parameters<typeof $>[0])
+        .find('tr')
+        .toArray();
+      const lines = rows.map(
+        (row) =>
+          `| ${$(row)
+            .children('th,td')
+            .toArray()
+            .map((cell) => $(cell).text().replace(/\s+/g, ' ').trim().replace(/\|/g, '\\|'))
+            .join(' | ')} |`,
+      );
+      if (rows[0] && $(rows[0]).children('th').length > 0) {
+        const count = $(rows[0]).children('th,td').length;
+        lines.splice(1, 0, `| ${Array(count).fill('---').join(' | ')} |`);
+      }
+      return `\n\n${lines.join('\n')}\n\n`;
+    }
+    const value = inside();
+    if (tag === 'p') return `${value.trim()}\n`;
+    if (['div', 'section', 'article', 'blockquote', 'ul', 'ol'].includes(tag))
+      return `\n${value.trim()}\n`;
+    return value;
+  };
+  const title = $('title').first().text().replace(/\s+/g, ' ').trim();
+  const body = ($('body').first()[0] ?? $.root()[0]) as unknown as HtmlNode;
+  const text = children(body)
+    .map(render)
+    .join('')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n[ \t]+/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
-  const t = title ? decodeEntities(title).replace(/\s+/g, ' ').trim() : '';
-  return t ? `${t}\n\n${text}`.trim() : text;
+  return title ? `${title}\n\n${text}`.trim() : text;
 }
 
 async function extractPdf(buf: Uint8Array): Promise<ExtractedContent> {
@@ -433,7 +501,7 @@ export async function extractContent(buf: Uint8Array, ext: string): Promise<Extr
   if (ext === 'pdf') return extractPdf(buf);
   if (ext === 'docx') return extractDocx(buf);
   if (ext === 'pptx') return extractPptx(buf);
-  if (HTML_EXTENSIONS.has(ext)) return { text: cap(htmlToText(decodeText(buf))) };
+  if (HTML_EXTENSIONS.has(ext)) return { text: cap(htmlToText(buf)) };
   if (TEXT_EXTENSIONS.has(ext)) return { text: cap(decodeText(buf).trim()) };
   if (IMAGE_EXTENSIONS.has(ext)) return extractImage(buf);
   return {};

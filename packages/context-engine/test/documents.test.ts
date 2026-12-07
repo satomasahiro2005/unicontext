@@ -1,12 +1,19 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import type { FileDownloadAdapter, FileDownloadRequest } from '@unicontext/connector-sdk';
+import JSZip from 'jszip';
+import {
+  FILE_TEXT_SOURCE_TYPE,
+  normalizeFileTextItem,
+  type FileDownloadAdapter,
+  type FileDownloadRequest,
+} from '@unicontext/connector-sdk';
 import { createLocalFilesNormalizer, metadata as localMetadata } from '@unicontext/local-files';
 import { ManualClock, NotFoundError, ValidationError } from '@unicontext/core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   createUniContext,
+  downloadCourseFiles,
   LCU_ATTACHMENT_REASON,
   parsePageSpec,
   readDocument,
@@ -84,6 +91,26 @@ afterEach(() => {
   setCanvasLoader(undefined);
   setOcrEnvironment();
   rmSync(tmp, { recursive: true, force: true });
+});
+
+describe('course archive documents', () => {
+  it('opens a source file inside a ZIP by the listed member reference', async () => {
+    const zip = new JSZip();
+    zip.file('starter/main.py', 'print("course exercise")');
+    const id = await indexLocalFile(
+      '情報科学/starter.zip',
+      await zip.generateAsync({ type: 'nodebuffer' }),
+    );
+    const listing = await readDocument(resolveDocument(uc, id));
+    expect(listing.pages[0]?.text).toContain('starter/main.py');
+    const memberId = listing.candidates?.find((candidate) =>
+      candidate.title.startsWith('starter/main.py'),
+    )?.id;
+    expect(memberId).toBeTruthy();
+    const member = await readDocument(resolveDocument(uc, memberId!));
+    expect(member.pages[0]?.text).toContain('print("course exercise")');
+    expect(member.citations).toEqual(listing.citations);
+  });
 });
 
 describe('local PDF', () => {
@@ -356,6 +383,58 @@ describe('sources that do not hand over files', () => {
 });
 
 describe('teams-web document', () => {
+  it('re-extracts a cached HTML handout that was previously downloaded without text', async () => {
+    const html = Buffer.from(
+      `<html><body><h1>課題の指示</h1><p>提出物: report.pdf</p><pre><code>SELECT * FROM reports;</code></pre>${'<p>説明</p>'.repeat(1800)}</body></html>`,
+    );
+    const adapter = {
+      ...fakeFileAdapter('teams-html', 'teams.file', html),
+      hostExtractsFileText: true,
+    };
+    const documentNormalizer = fakeNormalizer('teams-html', 'teams.file', () => ({
+      kind: 'document',
+      title: '課題.html',
+      mimeType: 'text/html',
+      path: '/課題.html',
+    }));
+    uc.sync.register({
+      sourceId: 'teams-html',
+      adapter,
+      normalizer: {
+        ...documentNormalizer,
+        sourceTypes: [...documentNormalizer.sourceTypes, FILE_TEXT_SOURCE_TYPE],
+        normalize(item, ctx) {
+          return item.sourceType === FILE_TEXT_SOURCE_TYPE
+            ? normalizeFileTextItem(item, ctx)
+            : documentNormalizer.normalize(item, ctx);
+        },
+      },
+      metadata: fakeMetadata('teams-html', ['teams.file']),
+    });
+    await uc.sync.ingest('teams-html', {
+      items: [
+        {
+          sourceType: 'teams.file',
+          externalId: 'html-1',
+          payload: { name: '課題.html', version: 'v1' },
+        },
+      ],
+    });
+    const doc = uc.sync.stores.entities.list('document').find((x) => x.title === '課題.html')!;
+    const filesDir = path.join(tmp, 'html-cache');
+    const first = await downloadCourseFiles(uc, [doc.id], { filesDir, extract: false });
+    expect(first.results[0]).toMatchObject({
+      status: 'downloaded',
+      extractionStatus: 'notRequested',
+    });
+    expect(adapter.downloads).toEqual(['html-1']);
+    const second = await downloadCourseFiles(uc, [doc.id], { filesDir, extract: true });
+    expect(second.results[0]).toMatchObject({ status: 'cached', extractionStatus: 'extracted' });
+    expect(second.results[0]?.text?.chunks).toBeGreaterThan(0);
+    expect(adapter.downloads).toEqual(['html-1']);
+    const read = await readDocument(resolveDocument(uc, doc.id, { filesDir }));
+    expect(read.pages.map((p) => p.text).join(' ')).toContain('SELECT * FROM reports;');
+  });
   it('goes through the existing download cache (one download, then the cached copy)', async () => {
     const pdf = makePdf(['Teams week one']);
     const adapter = fakeFileAdapter('teams-web', 'teams.file', pdf);

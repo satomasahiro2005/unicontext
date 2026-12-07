@@ -23,7 +23,12 @@ import {
   supportsFileDownloads,
 } from '@unicontext/connector-sdk';
 import { AuthRequiredError, errorMessage, NotFoundError, ValidationError } from '@unicontext/core';
-import { chunkText, extractContent } from '@unicontext/local-files';
+import {
+  chunkText,
+  extractContent,
+  HTML_EXTENSIONS,
+  TEXT_EXTENSIONS,
+} from '@unicontext/local-files';
 import { rawItemId, type RawItemRecord } from '@unicontext/database';
 import type { UniContext } from './runtime.js';
 
@@ -67,6 +72,8 @@ export interface DownloadedFileResult {
   course?: { id: string; title: string };
   /** Searchable text of this file (document chunks) after the download. */
   text?: { chunks: number; chars: number };
+  /** Why searchable text is or is not available after this request. */
+  extractionStatus?: 'extracted' | 'empty' | 'unsupported' | 'failed' | 'notRequested';
   /** The file is in the mirror (path points there). */
   mirrored?: boolean;
   error?: string;
@@ -419,7 +426,10 @@ export async function downloadCourseFiles(
     }
     const hasText = textStats(uc, documentId).chunks > 0;
     if (onDisk && (hasText || !extract)) {
-      results.push(resultFor(uc, t, 'cached', onDisk.path, onDisk.mirrored));
+      results.push({
+        ...resultFor(uc, t, 'cached', onDisk.path, onDisk.mirrored),
+        extractionStatus: hasText ? 'extracted' : 'notRequested',
+      });
       continue;
     }
     const request: FileDownloadRequest = {
@@ -472,6 +482,7 @@ export async function downloadCourseFiles(
         results.push({
           ...resultFor(uc, x.target, 'cached', x.cached, x.mirrored === true),
           ...(o?.error ? { error: o.error } : {}),
+          extractionStatus: extractionStatus(uc, x.target, extract, o),
         });
         continue;
       }
@@ -485,7 +496,11 @@ export async function downloadCourseFiles(
           ...(o.contentType ? { mimeType: o.contentType } : {}),
         };
         keep.add(x.request.externalId);
-        results.push(resultFor(uc, x.target, 'downloaded', x.request.targetPath, false, o.bytes));
+        results.push({
+          ...resultFor(uc, x.target, 'downloaded', x.request.targetPath, false, o.bytes),
+          extractionStatus: extractionStatus(uc, x.target, extract, o),
+          ...(o.error ? { error: o.error } : {}),
+        });
       } else
         results.push({
           ...resultFor(
@@ -519,8 +534,10 @@ const TEXT_CHUNK_OVERLAP = 100;
 function extensionFor(name: string, mimeType: string | undefined): string {
   const m = /\.([A-Za-z0-9]{1,8})$/.exec(name);
   if (m) return m[1]!.toLowerCase();
-  if (mimeType === 'application/pdf') return 'pdf';
-  if (mimeType?.startsWith('text/plain')) return 'txt';
+  const mime = mimeType?.split(';', 1)[0]?.trim().toLowerCase();
+  if (mime === 'application/pdf') return 'pdf';
+  if (mime === 'text/html' || mime === 'application/xhtml+xml') return 'html';
+  if (mime === 'text/plain') return 'txt';
   return '';
 }
 
@@ -613,13 +630,29 @@ async function extractFileTexts(
     } catch (e) {
       const msg = `text of ${info.name}: ${errorMessage(e)}`;
       warnings.push(msg);
-      if (x.request.extractOnly) {
-        o.status = 'failed';
-        o.error = msg;
-      }
+      o.error = msg;
     }
   }
   if (items.length > 0) await uc.sync.ingest(sourceId, { items });
+}
+
+function extractionStatus(
+  uc: UniContext,
+  target: FileTarget,
+  requested: boolean,
+  outcome: FileDownloadOutcome | undefined,
+): NonNullable<DownloadedFileResult['extractionStatus']> {
+  if (textStats(uc, target.documentId).chunks > 0) return 'extracted';
+  if (!requested) return 'notRequested';
+  if (outcome?.error) return 'failed';
+  const ext = extensionFor(target.info.name, target.info.mimeType);
+  if (
+    !['pdf', 'docx', 'pptx'].includes(ext) &&
+    !HTML_EXTENSIONS.has(ext) &&
+    !TEXT_EXTENSIONS.has(ext)
+  )
+    return 'unsupported';
+  return 'empty';
 }
 
 function resultFor(

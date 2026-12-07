@@ -7,6 +7,7 @@ import type {
 } from '@unicontext/context-engine';
 import { markupToText, NotFoundError, ValidationError } from '@unicontext/core';
 import type { RawItemRecord } from '@unicontext/database';
+import { edQuestionView, type EdQuestionField } from '@unicontext/mapping';
 import { ALL_TASK_STATUSES, buildAssignments, type AssignmentItem } from './assignments.js';
 
 /*
@@ -42,6 +43,8 @@ export interface LessonQuestionView {
   id: number;
   type: string | undefined;
   prompt: string;
+  contentStatus?: 'full' | 'partial' | 'missing';
+  inputFields?: EdQuestionField[];
   /** Options of a multiple-choice question, in order (answer with their 1-based number). */
   choices?: string[];
   multipleSelection?: boolean;
@@ -136,14 +139,67 @@ export interface AssignmentRef {
  */
 export function resolveAssignmentRef(uc: UniContext, ref: string): AssignmentRef {
   const id = ref.trim();
+  const stores = uc.sync.stores;
+  const fromLesson = (lessonRaw: RawItemRecord | undefined): AssignmentRef => {
+    if (!lessonRaw || lessonRaw.deletedAt) throw new NotFoundError(`Ed lesson for ${id}`);
+    const assignmentId = stores.sourceRefs
+      .byRawItem(lessonRaw.id)
+      .map((r) => r.entityId)
+      .find(
+        (e): e is string =>
+          e !== undefined && isIdOf('assignment', e) && stores.entities.get(e) !== undefined,
+      );
+    return { assignmentId, taskId: undefined, lessonRaw };
+  };
   if (isIdOf('assignment', id)) return { assignmentId: id, taskId: undefined };
   if (isIdOf('task', id)) {
     const task = uc.tasks.get(id);
     if (!task) throw new NotFoundError(`task ${id}`);
     return { assignmentId: task.assignmentId, taskId: id };
   }
+  const edId = /^(lesson|slide|question):(\d+)$/.exec(id);
+  if (edId) {
+    const number = Number(edId[2]);
+    const kind = edId[1];
+    const raw = stores.raw;
+    const matching =
+      kind === 'lesson'
+        ? raw
+            .list({ sourceTypes: [ED_LESSON_TYPES.lesson] })
+            .filter((item) => Number(item.externalId) === number)
+        : kind === 'question'
+          ? raw
+              .list({ sourceTypes: [ED_LESSON_TYPES.question] })
+              .filter((item) => Number(item.externalId) === number)
+          : raw
+              .list({ sourceTypes: [ED_LESSON_TYPES.detail] })
+              .filter(
+                (item) =>
+                  Array.isArray(obj(item.payload).slides) &&
+                  (obj(item.payload).slides as unknown[]).some(
+                    (slide) => num(obj(slide).id) === number,
+                  ),
+              );
+    const live = matching.filter((item) => !item.deletedAt);
+    if (live.length === 0) throw new NotFoundError(`Ed ${kind} ${number}`);
+    if (live.length > 1)
+      throw new ValidationError(
+        `Ed ${kind} ${number} is ambiguous across sources; use a document id`,
+      );
+    const item = live[0]!;
+    const lessonId =
+      kind === 'lesson'
+        ? number
+        : kind === 'slide'
+          ? Number(item.externalId)
+          : num(obj(obj(item.payload)._parent).lessonId);
+    return fromLesson(
+      lessonId === undefined
+        ? undefined
+        : raw.find(item.sourceId, ED_LESSON_TYPES.lesson, String(lessonId)),
+    );
+  }
   if (isIdOf('document', id)) {
-    const stores = uc.sync.stores;
     const doc = stores.entities.getOfKind('document', id);
     const lessonId = num(obj(doc?.extra).lessonId);
     const sourceId = stores.entities.meta(id)?.sourceId;
@@ -155,14 +211,7 @@ export function resolveAssignmentRef(uc: UniContext, ref: string): AssignmentRef
       throw new ValidationError(
         `${id} is not part of an Ed lesson; give an assignment id (assignment:…) or task id (task:…)`,
       );
-    const assignmentId = stores.sourceRefs
-      .byRawItem(lessonRaw.id)
-      .map((r) => r.entityId)
-      .find(
-        (e): e is string =>
-          e !== undefined && isIdOf('assignment', e) && stores.entities.get(e) !== undefined,
-      );
-    return { assignmentId, taskId: undefined, lessonRaw };
+    return fromLesson(lessonRaw);
   }
   throw new ValidationError(
     `give an assignment id (assignment:…) or task id (task:…) from get_assignments, not "${id}"`,
@@ -253,11 +302,14 @@ function edLessonView(
     const choices = Array.isArray(p.answers)
       ? p.answers.map((a) => markupToText(a) ?? '').filter((a) => a !== '')
       : [];
+    const rendered = edQuestionView(p);
     const view: LessonQuestionView = {
       number: num(p.number) ?? (num(p.index) ?? 0) + 1,
       id,
       type: str(p.type),
-      prompt: markupToText(p.content) ?? '',
+      prompt: rendered.text,
+      contentStatus: rendered.status,
+      ...(rendered.fields.length ? { inputFields: rendered.fields } : {}),
       ...(choices.length > 0 ? { choices } : {}),
       ...(p.multipleSelection === true ? { multipleSelection: true } : {}),
     };

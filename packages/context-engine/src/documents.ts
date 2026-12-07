@@ -24,6 +24,7 @@ import { openLink, openSway, type OpenLinkReport } from './open-link.js';
 import type { UniContext } from './runtime.js';
 import { fetchPublicUrl, isHttpUrl } from './url-fetch.js';
 import { isSwayUrl, swayMarkdown } from './sway.js';
+import { archiveKind, listArchive, readArchiveMember, type ArchiveKind } from './archive.js';
 
 export type { DocumentImage } from './render/image.js';
 export type { DocumentPage, RenderedDocument, RenderMode } from './render/types.js';
@@ -203,6 +204,19 @@ export function resolveDocument(
 ): DocumentHandle {
   const r = ref.trim();
   if (!r) throw new ValidationError('give a document id, "<course>/<path>" or a local path');
+  const memberAt = r.indexOf('!/');
+  if (memberAt > 0 && isIdOf('document', r.slice(0, memberAt))) {
+    const parent = resolveDocument(uc, r.slice(0, memberAt), options);
+    let member: string;
+    try {
+      member = decodeURIComponent(r.slice(memberAt + 2));
+    } catch {
+      throw new ValidationError('invalid archive member reference');
+    }
+    const kind = archiveKind(parent.title, parent.mimeType);
+    if (!kind) throw new ValidationError('the document is not an archive');
+    return archiveMemberHandle(parent, r, member, kind);
+  }
   if (isLocalPathRef(r)) return resolveLocalPath(uc, r);
   if (isHttpUrl(r)) return urlHandle(uc, r, options);
   const entities = uc.sync.stores.entities;
@@ -231,6 +245,38 @@ export function resolveDocument(
       `${r} is not a document (use a document:… id; for an assignment use get_assignment)`,
     );
   return documentHandle(uc, resolveFileRef(uc, r), r, options);
+}
+
+function archiveMemberHandle(
+  parent: DocumentHandle,
+  ref: string,
+  member: string,
+  kind: ArchiveKind,
+): DocumentHandle {
+  const title = member.split('/').at(-1) ?? member;
+  return {
+    id: ref,
+    ref,
+    sourceId: parent.sourceId,
+    title,
+    mimeType: mimeFromName(title),
+    sizeBytes: undefined,
+    sourcePath: parent.sourcePath ? `${parent.sourcePath}!/${member}` : member,
+    citations: parent.citations,
+    storedPages: () => [],
+    fetch: async () => {
+      const fetched = await parent.fetch();
+      if (!fetched.ok) return fetched;
+      const bytes = fetched.path !== undefined ? readFileSync(fetched.path) : fetched.bytes;
+      const content = await readArchiveMember(bytes, kind, member);
+      return {
+        ok: true as const,
+        bytes: content,
+        fileName: title,
+        ...(mimeFromName(title) ? { mimeType: mimeFromName(title) as string } : {}),
+      };
+    },
+  };
 }
 
 const SHAREPOINT_HOST = /(^|\.)sharepoint\.com$|(^|\.)teams\.microsoft\.com$|^1drv\.ms$/i;
@@ -734,10 +780,11 @@ function kindOfFile(name: string, mime: string | undefined, bytes: Uint8Array): 
   if (head.startsWith('%PDF')) return 'pdf';
   const ext = extOf(name);
   if (ext) return ext;
-  const m = mime ?? '';
+  const m = mime?.split(';', 1)[0]?.trim().toLowerCase() ?? '';
   if (m === 'application/pdf') return 'pdf';
   if (m.includes('presentationml')) return 'pptx';
   if (m.includes('wordprocessingml')) return 'docx';
+  if (m === 'text/html' || m === 'application/xhtml+xml') return 'html';
   if (m.startsWith('image/')) return m.slice(6).replace('jpeg', 'jpg');
   if (m.startsWith('text/')) return 'txt';
   // A name without an extension and no useful type (an image pasted into an Ed answer is served
@@ -856,12 +903,34 @@ export async function readDocument(
   };
   let rendered: RenderedDocument;
   try {
-    rendered = await renderBytes(
-      bytes,
-      fetched.fileName,
-      fetched.mimeType ?? handle.mimeType,
-      renderOptions,
-    );
+    const archive = archiveKind(fetched.fileName, fetched.mimeType ?? handle.mimeType);
+    if (archive) {
+      const entries = await listArchive(bytes, archive);
+      handle.candidates = entries.map((entry) => ({
+        id: `${handle.id}!/${encodeURIComponent(entry.name)}`,
+        title: `${entry.name} (${entry.size} B)`,
+      }));
+      rendered = {
+        kind: 'text',
+        pageCount: 1,
+        pages: [
+          {
+            index: 1,
+            kind: 'page',
+            text: entries.map((entry) => `${entry.name}\t${entry.size} B`).join('\n'),
+          },
+        ],
+        images: [],
+        warnings: [],
+      };
+    } else {
+      rendered = await renderBytes(
+        bytes,
+        fetched.fileName,
+        fetched.mimeType ?? handle.mimeType,
+        renderOptions,
+      );
+    }
   } catch (e) {
     return fallback([`${fetched.fileName} を開けませんでした: ${errorMessage(e)}`]);
   }

@@ -16,23 +16,26 @@ let proposals: ProposalStore;
 const SRC = 'teams-web';
 const course = stableId('courseOffering', 'lcu', 'J2401-2026-2');
 const doc = stableId('document', SRC, 'slides');
+const partialDoc = stableId('document', SRC, 'partial-question');
 const calls: { refs: string[]; extract: boolean }[] = [];
 const linked: string[] = [];
 
 const report = (refs: string[]): DownloadFilesReport => ({
   results: refs.map((ref) =>
-    ref === doc || ref === 'データベース論/00_講義資料/第1回.pptx'
-      ? {
-          id: doc,
-          ref,
-          title: '第1回.pptx',
-          status: 'downloaded' as const,
-          path: 'C:\\Users\\student\\files\\第1回.pptx',
-          bytes: 1234,
-          course: { id: course, title: 'データベース論' },
-          text: { chunks: 3, chars: 60 },
-        }
-      : { id: '', ref, title: undefined, status: 'notFound' as const, error: `file ${ref}` },
+    ref === partialDoc
+      ? { id: partialDoc, ref, title: '確認テスト 質問1', status: 'unsupported' as const }
+      : ref === doc || ref === 'データベース論/00_講義資料/第1回.pptx'
+        ? {
+            id: doc,
+            ref,
+            title: '第1回.pptx',
+            status: 'downloaded' as const,
+            path: 'C:\\Users\\student\\files\\第1回.pptx',
+            bytes: 1234,
+            course: { id: course, title: 'データベース論' },
+            text: { chunks: 3, chars: 60 },
+          }
+        : { id: '', ref, title: undefined, status: 'notFound' as const, error: `file ${ref}` },
   ),
   downloaded: 1,
   warnings: [],
@@ -84,6 +87,13 @@ beforeAll(async () => {
     courseOfferingId: course,
     extra: { platform: 'teams', folder: '00_講義資料' },
   });
+  put({
+    id: partialDoc,
+    kind: 'document',
+    title: '確認テスト 質問1',
+    text: '短い題名',
+    extra: { contentStatus: 'partial', edKind: 'question' },
+  });
   ['表紙 データベース論', 'ER図の書き方', '正規化 第1正規形'].forEach((text, i) =>
     put({
       id: stableId('documentChunk', SRC, 'slides', String(i)),
@@ -101,6 +111,13 @@ afterAll(() => {
 });
 
 describe('download_course_file', () => {
+  it('does not call a title-only custom quiz question a complete download', async () => {
+    const client = await connect('local');
+    const r = await call(client, { file: partialDoc });
+    expect(r.isError).toBe(false);
+    expect(r.envelope.data.file).toMatchObject({ status: 'partial', contentStatus: 'partial' });
+    expect(r.envelope.data.text).toMatchObject({ excerpt: '短い題名' });
+  });
   it('local: returns the local path, metadata and the text with slide markers', async () => {
     const client = await connect('local');
     const r = await call(client, { file: doc });
