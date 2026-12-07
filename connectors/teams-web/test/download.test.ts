@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import vm from 'node:vm';
@@ -324,6 +324,33 @@ describe('TeamsWebAdapter file downloads', () => {
       },
     ]);
     expect(bad.results[0]?.status).toBe('notFound');
+  });
+
+  it('extracts a cached HTML assignment with the default Teams settings', async () => {
+    const h = harness();
+    const items = await driveItems(h);
+    const source = items.get('01FILEROOT')!;
+    const payload = structuredClone(source.payload) as {
+      item: { name: string; file: { mimeType: string } };
+    };
+    payload.item.name = 'instructions.html';
+    payload.item.file.mimeType = 'text/html';
+    const target = join(dir, 'instructions.html');
+    writeFileSync(
+      target,
+      '<h1>課題の指示</h1><p>表を確認する。</p><table><tr><td>提出物</td><td>コード</td></tr></table>',
+    );
+
+    const out = await h.adapter.downloadFiles([
+      request({ ...source, payload }, target, { extractOnly: true }),
+    ]);
+
+    expect(out.results[0]).toMatchObject({ status: 'extracted' });
+    expect(out.items[0]?.payload).toMatchObject({
+      text: expect.stringContaining('課題の指示') as string,
+    });
+    expect((out.items[0]?.payload as { text: string }).text).toContain('提出物');
+    expect(h.sessions).toEqual([]);
   });
 
   it('stops the batch when SharePoint throttles and reports a needed sign-in', async () => {

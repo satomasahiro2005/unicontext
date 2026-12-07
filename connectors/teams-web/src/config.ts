@@ -32,7 +32,9 @@ export const TeamsWebConfigSchema = z.looseObject({
         .int()
         .positive()
         .default(50 * 1024 * 1024),
-      extractExtensions: z.array(z.string()).default(['pdf', 'docx', 'pptx', 'txt', 'md']),
+      extractExtensions: z
+        .array(z.string())
+        .default(['pdf', 'docx', 'pptx', 'txt', 'md', 'html', 'htm', 'xhtml']),
       /** Largest file an on-demand download accepts (MB). */
       maxDownloadMB: z.number().positive().max(4096).default(200),
       /** Pause between two downloads (ms), plus up to 50% random jitter. */
