@@ -392,6 +392,12 @@ export class ShizuokaVpnFilesAdapter
     return r;
   }
 
+  /** The student signed in by hand on the PC and the portal cookies were copied here. */
+  loginHandedOver(): void {
+    this.markSignedIn();
+    this.options.manualSignInSucceeded?.();
+  }
+
   async logout(): Promise<void> {
     this.marker.write(undefined);
     await this.options.logout?.();

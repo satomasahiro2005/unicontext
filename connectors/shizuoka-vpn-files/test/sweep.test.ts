@@ -217,6 +217,21 @@ describe('walking the whole tree inside a fresh sign-in window', () => {
     expect([manual, resets]).toEqual([1, 1]);
   });
 
+  it('a sign-in handed over from the PC counts as signed in now, even with the automatic sign-in stopped', async () => {
+    const m = marker(minutesAgo(60 * 24 * 2)); // last own sign-in two days ago
+    let manual = 0;
+    const h = harness({
+      sessionMarker: m,
+      autoSignIn: () => Promise.resolve({ status: 'auth_required', message: 'stopped' }),
+      manualSignInSucceeded: () => void manual++,
+    });
+    expect((await h.adapter.authenticate()).status).toBe('auth_required');
+    h.adapter.loginHandedOver();
+    expect(m.signedIn).toBe(NOW.toISOString());
+    expect(manual).toBe(1);
+    expect((await h.adapter.authenticate()).status).toBe('authenticated');
+  });
+
   it('a later page that finds the session gone (no saved password) keeps the earlier pages: no throw, cursor returned', async () => {
     const m = marker(minutesAgo(1));
     const h = harness({ config: { walk: { maxFoldersPerRun: 3, maxRetries: 0 } }, sessionMarker: m });

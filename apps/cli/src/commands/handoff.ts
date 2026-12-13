@@ -9,6 +9,7 @@ import {
   isProfileInUse,
   playwrightDriver,
 } from '@unicontext/adapter-browser';
+import { type InteractiveAuthAdapter, supportsInteractiveLogin } from '@unicontext/connector-sdk';
 import { secretKey } from '@unicontext/core';
 import type { Command } from 'commander';
 import type { CliContext } from '../context.js';
@@ -189,6 +190,19 @@ async function seedProfile(
   }
 }
 
+async function interactiveAdapter(
+  ctx: CliContext,
+  sourceId: string,
+): Promise<InteractiveAuthAdapter | undefined> {
+  const rt = await ctx.runtime();
+  try {
+    const { adapter } = rt.uc.sync.getSource(sourceId);
+    return supportsInteractiveLogin(adapter) ? adapter : undefined;
+  } catch {
+    return undefined; // disabled or not loaded
+  }
+}
+
 export function registerImportLogin(program: Command, h: Harness): void {
   program
     .command('import-login', { hidden: true })
@@ -211,6 +225,8 @@ export function registerImportLogin(program: Command, h: Harness): void {
           if (login.some((s) => names.includes(s.secret)))
             await (await credentialAdapter(ctx, sourceId))?.credentialsChanged();
         }
+        // Record the sign-in as the source's own login() would have, before the sync looks at it.
+        await (await interactiveAdapter(ctx, sourceId))?.loginHandedOver?.();
         const { daemon } = await discoverDaemon(ctx);
         let job: string | undefined;
         let syncError: string | undefined;

@@ -130,6 +130,13 @@ export interface InteractiveAuthAdapter extends SourceAdapter {
   login(options?: InteractiveLoginOptions): Promise<AuthResult>;
   /** Forget stored credentials/sessions for this source. */
   logout?(): Promise<void>;
+  /**
+   * A successful login() made on another machine was handed over to this one (its cookies are
+   * already in this machine's browser profile): record what login() itself records here, such as
+   * when the session was signed in. Without it an adapter that trusts only its own records treats
+   * the handed-over session as never signed in.
+   */
+  loginHandedOver?(): Promise<void> | void;
 }
 
 export function supportsInteractiveLogin(
