@@ -1,4 +1,8 @@
-import { type AuthResult, supportsInteractiveLogin } from '@unicontext/connector-sdk';
+import {
+  type AuthResult,
+  supportsInteractiveLogin,
+  supportsSavedCredentials,
+} from '@unicontext/connector-sdk';
 import { AuthRequiredError } from '@unicontext/core';
 import type { DaemonClient } from '@unicontext/daemon/lib';
 import type {
@@ -157,7 +161,15 @@ export function registerLogin(program: Command, h: Harness): void {
           try {
             // authenticate() never prompts (connector-sdk contract); when the stored session is not
             // enough, adapters with an interactive flow (OAuth / SSO + MFA) open the browser here.
-            auth = await adapter.authenticate();
+            // An explicit login goes to the browser even when something is stored: for SSO sources
+            // authenticate() only sees that cookies / a profile exist, which stays true after the
+            // university session expired, so the window never opened and the dead session was
+            // handed over again (12/14). Sources that sign in by themselves with a saved password
+            // (the VPN portal) still try that first.
+            auth =
+              supportsInteractiveLogin(adapter) && !supportsSavedCredentials(adapter)
+                ? { status: 'auth_required' }
+                : await adapter.authenticate();
             if (
               (auth.status === 'auth_required' || auth.status === 'failed') &&
               supportsInteractiveLogin(adapter)
