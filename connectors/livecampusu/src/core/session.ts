@@ -820,7 +820,12 @@ export class LcuSession {
       const res = await this.fetchOnce(m, url, headers, body);
       const setCookie = res.headers.getSetCookie();
       if (setCookie.length && this.jar) this.jar.update(url, setCookie);
-      if (res.status === 403) throw new SessionLostError('HTTP 403 (CSRF/session rejected)');
+      // Name the request (path only: the query may carry the CSRF token) so a 403 that one
+      // screen causes can be told apart from an expired session.
+      if (res.status === 403)
+        throw new SessionLostError(
+          `HTTP 403 (CSRF/session rejected) on ${m} ${new URL(url).pathname}`,
+        );
       if (![301, 302, 303, 307, 308].includes(res.status)) return { res, url };
       if (hop >= MAX_REDIRECTS) throw new ConnectorError('Too many redirects from LiveCampusU');
       const location = res.headers.get('location');
