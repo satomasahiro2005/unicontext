@@ -624,6 +624,7 @@ export class LiveCampusUAdapter
         semesters: cfg.semesters ?? this.deployment.semesters.map((s) => s.code),
         grades: cfg.grades,
         attendance: cfg.attendance,
+        references: cfg.references,
         noticeDetails: cfg.noticeDetails,
         maxNoticeDetailsPerRun: cfg.maxNoticeDetailsPerRun,
         openUnreadNotices: this.openUnreadNotices,

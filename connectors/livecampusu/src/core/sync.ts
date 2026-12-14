@@ -85,6 +85,8 @@ export interface LcuSyncOptions {
   semesters: string[];
   grades: boolean;
   attendance: boolean;
+  /** Read 授業参考情報 (on when omitted). */
+  references?: boolean;
   noticeDetails: boolean;
   maxNoticeDetailsPerRun: number;
   /**
@@ -496,6 +498,7 @@ async function runLcuSyncSteps(ctx: LcuSyncContext, input: SyncInput): Promise<L
   // 授業参考情報: select every enrolled course, then read its boards and shared-file widgets.
   // A failed course leaves its prior raw item untouched because this type is not marked complete.
   if (
+    o.references !== false &&
     d.screens.referenceList &&
     d.screens.referenceBoard &&
     d.actions.referenceInit &&

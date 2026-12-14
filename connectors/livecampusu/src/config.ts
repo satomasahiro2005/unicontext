@@ -21,6 +21,12 @@ export const LiveCampusUConfigSchema = z.looseObject({
   grades: z.boolean().default(false),
   attendance: z.boolean().default(true),
   /**
+   * 授業参考情報 (boards, shared files, personal questions) of every enrolled course. False skips
+   * the step: on 12/14 LCU answered its entry `POST SC_12001B00_01/initFromHome` with 403, which
+   * ends the session and so failed every sync since 12/8.
+   */
+  references: z.boolean().default(true),
+  /**
    * Fetch the body (and attachment names) of notices, once, and again when the list row changes.
    * Unread notices are included unless `openUnreadNotices` is false.
    */
